@@ -4,9 +4,19 @@ import sys
 import pandas as pd
 import streamlit as st
 
-# 1. Page Configuration
-st.set_page_config(page_title="Campus Network QoS & FYP Dashboard", layout="wide")
-st.title("🌐 Automated Network Congestion & QoS Analysis System")
+# 1. Page Configuration & Official FYP Title
+st.set_page_config(
+    page_title=(
+        "Comparative Performance Analysis of TCP and UDP Protocols Under"
+        " Diverse Network Traffic Conditions in Higher Education Network"
+        " Environment"
+    ),
+    layout="wide",
+)
+st.title(
+    "🌐 Comparative Performance Analysis of TCP and UDP Protocols Under Diverse"
+    " Network Traffic Conditions in Higher Education Network Environment"
+)
 st.markdown(
     "End-to-end pipeline: **PCAP Packet Extraction (`pcap_metrics.py`)** ➔"
     " **Statistical Modeling (`stats_plots.py`)** ➔ **Web Visualization**"

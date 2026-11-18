@@ -12,7 +12,19 @@ st.markdown(
     " **Statistical Modeling (`stats_plots.py`)** ➔ **Web Visualization**"
 )
 
-# 2. Sidebar: Step 1 - Process New PCAP File
+# Auto-generate charts on first load if results.csv exists and charts folder is empty
+if (
+    os.path.exists("results.csv")
+    and os.path.exists("stats_plots.py")
+    and not os.path.exists(os.path.join("charts", "throughput_mbps.png"))
+):
+  subprocess.run(
+      [sys.executable, "stats_plots.py", "results.csv"],
+      capture_output=True,
+      text=True,
+  )
+
+# 2. Sidebar: Step 1 - Process New PCAP File (For Local Windows PC)
 st.sidebar.header("📥 1. Process New PCAP Capture")
 
 uploaded_pcap = st.sidebar.file_uploader(
@@ -42,12 +54,10 @@ if st.sidebar.button("⚡ Extract Metrics & Append to CSV", type="primary"):
   elif not os.path.exists("pcap_metrics.py"):
     st.sidebar.error("❌ 'pcap_metrics.py' not found in folder!")
   else:
-    # Save uploaded pcap temporarily using its original filename
     pcap_filename = uploaded_pcap.name
     with open(pcap_filename, "wb") as f:
       f.write(uploaded_pcap.getbuffer())
 
-    # Build command for pcap_metrics.py
     cmd = [
         sys.executable,
         "pcap_metrics.py",
@@ -86,11 +96,20 @@ if st.sidebar.button("⚡ Extract Metrics & Append to CSV", type="primary"):
 
 st.sidebar.divider()
 
-# 3. Sidebar: Step 2 - Generate Charts & T-Tests
+# 3. Sidebar: Step 2 - Upload Updated CSV or Re-generate Charts
 st.sidebar.header("📊 2. Update Statistical Graphs")
+
+uploaded_csv = st.sidebar.file_uploader(
+    "Upload updated results.csv (Optional)", type=["csv"]
+)
+if uploaded_csv is not None:
+  with open("results.csv", "wb") as f:
+    f.write(uploaded_csv.getbuffer())
+  st.sidebar.success("✅ 'results.csv' updated!")
+
 if st.sidebar.button("🔄 Generate All Charts & T-Tests"):
   if not os.path.exists("results.csv"):
-    st.sidebar.error("⚠️ 'results.csv' not found! Extract a PCAP first.")
+    st.sidebar.error("⚠️ 'results.csv' not found! Extract or upload a CSV first.")
   elif not os.path.exists("stats_plots.py"):
     st.sidebar.error("❌ 'stats_plots.py' not found in folder!")
   else:
@@ -116,10 +135,14 @@ if os.path.exists("results.csv"):
   )
   c3.metric("Avg Jitter (ms)", f"{df_main['jitter_ms'].mean():.2f}")
 
-  # Count how many runs were auto-detected as High Congestion
-  high_count = (
-      (df_main["detected_condition"].str.title() == "High").sum()
+  cond_col = (
+      "detected_condition"
       if "detected_condition" in df_main.columns
+      else "condition"
+  )
+  high_count = (
+      (df_main[cond_col].astype(str).str.title() == "High").sum()
+      if cond_col in df_main.columns
       else 0
   )
   c4.metric("High Congestion Events", int(high_count))
@@ -190,25 +213,43 @@ with tab3:
 with tab4:
   st.subheader("📋 Dataset Explorer")
   dataset_choice = st.selectbox(
-      "Choose CSV file to inspect:",
+      "Choose dataset view:",
       [
-          "results.csv",
-          "results_Low.csv",
-          "results_Medium.csv",
-          "results_High.csv",
+          "Master Dataset (results.csv)",
+          "Low Congestion (Auto-Filtered)",
+          "Medium Congestion (Auto-Filtered)",
+          "High Congestion (Auto-Filtered)",
       ],
   )
-  if os.path.exists(dataset_choice):
-    df_view = pd.read_csv(dataset_choice)
+
+  if os.path.exists("results.csv"):
+    df_view = pd.read_csv("results.csv")
+    cond_col = (
+        "detected_condition"
+        if "detected_condition" in df_view.columns
+        else "condition"
+    )
+
+    if "Low" in dataset_choice and cond_col in df_view.columns:
+      df_view = df_view[df_view[cond_col].astype(str).str.title() == "Low"]
+      file_name = "results_Low.csv"
+    elif "Medium" in dataset_choice and cond_col in df_view.columns:
+      df_view = df_view[df_view[cond_col].astype(str).str.title() == "Medium"]
+      file_name = "results_Medium.csv"
+    elif "High" in dataset_choice and cond_col in df_view.columns:
+      df_view = df_view[df_view[cond_col].astype(str).str.title() == "High"]
+      file_name = "results_High.csv"
+    else:
+      file_name = "results.csv"
+
     st.dataframe(df_view, use_container_width=True)
 
-    # Download button for Excel/CSV export
     csv_bytes = df_view.to_csv(index=False).encode("utf-8")
     st.download_button(
-        label=f"⬇️ Download {dataset_choice}",
+        label=f"⬇️ Download {file_name}",
         data=csv_bytes,
-        file_name=dataset_choice,
+        file_name=file_name,
         mime="text/csv",
     )
   else:
-    st.info(f"'{dataset_choice}' does not exist yet.")
+    st.info("'results.csv' not found yet.")

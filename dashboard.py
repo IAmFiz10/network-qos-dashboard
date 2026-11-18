@@ -9,7 +9,7 @@ st.set_page_config(page_title="Campus Network QoS & FYP Dashboard", layout="wide
 st.title("🌐 Automated Network Congestion & QoS Analysis System")
 st.markdown(
     "End-to-end pipeline: **PCAP Packet Extraction (`pcap_metrics.py`)** ➔"
-    " **Statistical Modeling (`stat_plot.py`)** ➔ **Web Visualization**"
+    " **Statistical Modeling (`stats_plots.py`)** ➔ **Web Visualization**"
 )
 
 # 2. Sidebar: Step 1 - Process New PCAP File
@@ -49,7 +49,7 @@ if st.sidebar.button("⚡ Extract Metrics & Append to CSV", type="primary"):
 
     # Build command for pcap_metrics.py
     cmd = [
-        "python",
+        sys.executable,
         "pcap_metrics.py",
         pcap_filename,
         "--protocol",
@@ -91,12 +91,12 @@ st.sidebar.header("📊 2. Update Statistical Graphs")
 if st.sidebar.button("🔄 Generate All Charts & T-Tests"):
   if not os.path.exists("results.csv"):
     st.sidebar.error("⚠️ 'results.csv' not found! Extract a PCAP first.")
-  elif not os.path.exists("stat_plot.py"):
-    st.sidebar.error("❌ 'stat_plot.py' not found in folder!")
+  elif not os.path.exists("stats_plots.py"):
+    st.sidebar.error("❌ 'stats_plots.py' not found in folder!")
   else:
-    with st.spinner("Running statistical analysis (stat_plot.py)..."):
+    with st.spinner("Running statistical analysis (stats_plots.py)..."):
       res_plot = subprocess.run(
-          ["python", "stat_plot.py", "results.csv"],
+          [sys.executable, "stats_plots.py", "results.csv"],
           capture_output=True,
           text=True,
       )

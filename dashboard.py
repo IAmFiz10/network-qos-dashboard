@@ -1,0 +1,213 @@
+import os
+import subprocess
+import pandas as pd
+import streamlit as st
+
+# 1. Page Configuration
+st.set_page_config(page_title="Campus Network QoS & FYP Dashboard", layout="wide")
+st.title("🌐 Automated Network Congestion & QoS Analysis System")
+st.markdown(
+    "End-to-end pipeline: **PCAP Packet Extraction (`pcap_metrics.py`)** ➔"
+    " **Statistical Modeling (`stat_plot.py`)** ➔ **Web Visualization**"
+)
+
+# 2. Sidebar: Step 1 - Process New PCAP File
+st.sidebar.header("📥 1. Process New PCAP Capture")
+
+uploaded_pcap = st.sidebar.file_uploader(
+    "Upload .pcap / .pcapng file", type=["pcap", "pcapng"]
+)
+protocol = st.sidebar.selectbox("Protocol", ["tcp", "udp"])
+location = st.sidebar.selectbox(
+    "Campus Location", ["FSKM", "Collage", "Library", "Cafeteria"]
+)
+scheduled = st.sidebar.selectbox(
+    "Scheduled Condition", ["Low", "Medium", "High", "Unknown"]
+)
+run_num = st.sidebar.number_input("Run Number", min_value=1, max_value=20, value=1)
+
+with st.sidebar.expander("Optional: Manual iPerf3 Screen Overrides"):
+  use_manual = st.checkbox("Override with manual iPerf3 values")
+  manual_jitter = st.number_input("Jitter (ms)", min_value=0.0, value=0.0)
+  manual_loss = st.number_input(
+      "Packet Loss (%)", min_value=0.0, max_value=100.0, value=0.0
+  )
+  manual_latency = st.number_input("Latency (ms)", min_value=0.0, value=0.0)
+  note = st.text_input("Note (optional)", "")
+
+if st.sidebar.button("⚡ Extract Metrics & Append to CSV", type="primary"):
+  if uploaded_pcap is None:
+    st.sidebar.error("⚠️ Please upload a .pcap file first!")
+  elif not os.path.exists("pcap_metrics.py"):
+    st.sidebar.error("❌ 'pcap_metrics.py' not found in folder!")
+  else:
+    # Save uploaded pcap temporarily using its original filename
+    pcap_filename = uploaded_pcap.name
+    with open(pcap_filename, "wb") as f:
+      f.write(uploaded_pcap.getbuffer())
+
+    # Build command for pcap_metrics.py
+    cmd = [
+        "python",
+        "pcap_metrics.py",
+        pcap_filename,
+        "--protocol",
+        protocol,
+        "--location",
+        location,
+        "--scheduled",
+        scheduled,
+        "--run",
+        str(run_num),
+        "--out",
+        "results.csv",
+    ]
+    if note:
+      cmd += ["--note", note]
+    if use_manual:
+      cmd += [
+          "--jitter",
+          str(manual_jitter),
+          "--loss",
+          str(manual_loss),
+          "--latency-ms",
+          str(manual_latency),
+      ]
+
+    with st.spinner("Running tshark & extracting packet metrics..."):
+      res = subprocess.run(cmd, capture_output=True, text=True)
+      if res.returncode == 0:
+        st.sidebar.success("✅ Metrics extracted & saved to results.csv!")
+        with st.sidebar.expander("View Extraction Log"):
+          st.text(res.stdout)
+      else:
+        st.sidebar.error(f"❌ Error:\n{res.stderr}")
+
+st.sidebar.divider()
+
+# 3. Sidebar: Step 2 - Generate Charts & T-Tests
+st.sidebar.header("📊 2. Update Statistical Graphs")
+if st.sidebar.button("🔄 Generate All Charts & T-Tests"):
+  if not os.path.exists("results.csv"):
+    st.sidebar.error("⚠️ 'results.csv' not found! Extract a PCAP first.")
+  elif not os.path.exists("stat_plot.py"):
+    st.sidebar.error("❌ 'stat_plot.py' not found in folder!")
+  else:
+    with st.spinner("Running statistical analysis (stat_plot.py)..."):
+      res_plot = subprocess.run(
+          ["python", "stat_plot.py", "results.csv"],
+          capture_output=True,
+          text=True,
+      )
+      if res_plot.returncode == 0:
+        st.sidebar.success("✅ All charts & T-Tests updated!")
+      else:
+        st.sidebar.error(f"❌ Plot Error:\n{res_plot.stderr}")
+
+# 4. Top Summary KPI Cards (Live from results.csv)
+if os.path.exists("results.csv"):
+  df_main = pd.read_csv("results.csv")
+  st.subheader("📌 Live Campus Network Overview")
+  c1, c2, c3, c4 = st.columns(4)
+  c1.metric("Total Test Runs", len(df_main))
+  c2.metric(
+      "Avg Throughput (Mbps)", f"{df_main['throughput_mbps'].mean():.2f}"
+  )
+  c3.metric("Avg Jitter (ms)", f"{df_main['jitter_ms'].mean():.2f}")
+
+  # Count how many runs were auto-detected as High Congestion
+  high_count = (
+      (df_main["detected_condition"].str.title() == "High").sum()
+      if "detected_condition" in df_main.columns
+      else 0
+  )
+  c4.metric("High Congestion Events", int(high_count))
+  st.divider()
+
+# 5. Main Dashboard Tabs
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📈 Congestion Timeline",
+    "📊 TCP vs UDP Comparisons",
+    "🧪 Statistical T-Test & Summary",
+    "📋 Master & Split Datasets",
+])
+
+# --- TAB 1: CONGESTION TIMELINE ---
+with tab1:
+  st.subheader("Campus Network Congestion Timeline")
+  timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
+  if os.path.exists(timeline_path):
+    st.image(timeline_path, use_container_width=True)
+  else:
+    st.info(
+        "No timeline chart yet. Click **'Generate All Charts & T-Tests'** on"
+        " the left sidebar."
+    )
+
+# --- TAB 2: TCP VS UDP BAR CHARTS ---
+with tab2:
+  st.subheader("TCP vs UDP Performance Across Auto-Detected Congestion Levels")
+  metric_charts = {
+      "Throughput (Mbps)": "throughput_mbps.png",
+      "Latency (ms)": "latency_ms.png",
+      "Jitter (ms)": "jitter_ms.png",
+      "Packet Loss (%)": "packet_loss_pct.png",
+      "Retransmissions (Count)": "retransmissions.png",
+  }
+
+  cols = st.columns(2)
+  found = False
+  for idx, (title, filename) in enumerate(metric_charts.items()):
+    img_path = os.path.join("charts", filename)
+    if os.path.exists(img_path):
+      found = True
+      with cols[idx % 2]:
+        st.markdown(f"**{title}**")
+        st.image(img_path, use_container_width=True)
+
+  if not found:
+    st.info("No comparison bar charts generated yet.")
+
+# --- TAB 3: T-TEST & SUMMARY TABLES ---
+with tab3:
+  col1, col2 = st.columns(2)
+  with col1:
+    st.subheader("📑 Descriptive Summary (Mean, Std, 95% CI)")
+    if os.path.exists("summary.csv"):
+      st.dataframe(pd.read_csv("summary.csv"), use_container_width=True)
+    else:
+      st.warning("'summary.csv' not generated yet.")
+
+  with col2:
+    st.subheader("🔬 Welch's T-Test Results (TCP vs UDP)")
+    if os.path.exists("ttest.csv"):
+      st.dataframe(pd.read_csv("ttest.csv"), use_container_width=True)
+    else:
+      st.warning("'ttest.csv' not generated yet.")
+
+# --- TAB 4: RAW & AUTO-SPLIT DATASETS ---
+with tab4:
+  st.subheader("📋 Dataset Explorer")
+  dataset_choice = st.selectbox(
+      "Choose CSV file to inspect:",
+      [
+          "results.csv",
+          "results_Low.csv",
+          "results_Medium.csv",
+          "results_High.csv",
+      ],
+  )
+  if os.path.exists(dataset_choice):
+    df_view = pd.read_csv(dataset_choice)
+    st.dataframe(df_view, use_container_width=True)
+
+    # Download button for Excel/CSV export
+    csv_bytes = df_view.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label=f"⬇️ Download {dataset_choice}",
+        data=csv_bytes,
+        file_name=dataset_choice,
+        mime="text/csv",
+    )
+  else:
+    st.info(f"'{dataset_choice}' does not exist yet.")

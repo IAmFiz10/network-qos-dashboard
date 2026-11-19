@@ -7,8 +7,12 @@ import subprocess
 import sys
 import time
 import urllib.request
+from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
+
+# Malaysia Local Timezone (GMT+8)
+MY_TZ = ZoneInfo("Asia/Kuala_Lumpur")
 
 # 1. Page Configuration
 st.set_page_config(
@@ -21,7 +25,7 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# MODERN DARK BENTO UI STYLING (INSPIRED BY REFERENCE DESIGN)
+# MODERN DARK BENTO UI STYLING
 # ==============================================================================
 st.markdown(
     """
@@ -197,7 +201,7 @@ if IS_LOCAL:
         else:
           cond = "Low"
 
-        now = datetime.now()
+        now = datetime.now(MY_TZ)
         new_row = {
             "date": now.strftime("%Y-%m-%d"),
             "time": now.strftime("%H:%M"),
@@ -334,7 +338,7 @@ if st.sidebar.button("🔄 Generate All Charts & T-Tests"):
           capture_output=True,
           text=True,
       )
-      if res_plot.returncode == 0:
+        if res_plot.returncode == 0:
 st.sidebar.success("✅ All charts & T-Tests updated!")
 st.rerun()
 else:
@@ -385,7 +389,7 @@ st.tabs([
 ==============================================================================
 
 
-TAB 1: DASHBOARD (BENTO GRID MATCHING REFERENCE IMAGE)
+TAB 1: DASHBOARD (BENTO GRID)
 
 
 ==============================================================================
@@ -405,7 +409,8 @@ avg_thr = df_main["throughput_mbps"].mean() if total_runs > 0 else 0.0
 avg_jit = df_main["jitter_ms"].mean() if total_runs > 0 else 0.0
 avg_lat = (
 df_main["latency_ms"].dropna().mean()
-if "latency_ms" in df_main.columns and not df_main["latency_ms"].dropna().empty
+if "latency_ms" in df_main.columns
+and not df_main["latency_ms"].dropna().empty
 else 0.0
 )
 low_cnt = (
@@ -474,7 +479,6 @@ unsafe_allow_html=True,
 st.markdown("", unsafe_allow_html=True)
 # --- BOTTOM 3-COLUMN BENTO GRID ---
 b1, b2, b3 = st.columns([1.15, 1.0, 1.05])
-# Column 1: Analytics Trend Chart (TCP vs UDP Line)
 with b1:
 st.markdown(
 "📈 Throughput"
@@ -493,10 +497,11 @@ aggfunc="mean",
 .ffill()
 )
 st.line_chart(
-pivot_df, color=["#b8e986", "#8b8df2"][: len(pivot_df.columns)], height=220
+pivot_df,
+color=["#b8e986", "#8b8df2"][: len(pivot_df.columns)],
+height=220,
 )
 st.markdown("", unsafe_allow_html=True)
-# Column 2: Activity by Location / Condition Matrix
 with b2:
 st.markdown(
 "🌐 Activity"
@@ -511,7 +516,6 @@ df_main.groupby("location")["throughput_mbps"]
 )
 st.bar_chart(loc_summary, color="#8b8df2", height=220)
 st.markdown("", unsafe_allow_html=True)
-# Column 3: Recent Test Runs Feed (Matching Right Transaction List)
 with b3:
 st.markdown(
 "🕒 Recent"
@@ -538,7 +542,10 @@ rows_html += f"""
 """
 st.markdown(rows_html + "", unsafe_allow_html=True)
 else:
-st.warning("⚠️ results.csv not found. Upload it in the sidebar to populate the dashboard.")
+st.warning(
+"⚠️ results.csv not found. Upload it in the sidebar to populate the"
+" dashboard."
+)
 
 ==============================================================================
 
@@ -554,7 +561,9 @@ timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
 if os.path.exists(timeline_path):
 st.image(timeline_path, use_container_width=True)
 else:
-st.info("Click '🔄 Generate All Charts & T-Tests' in the sidebar to render.")
+st.info(
+"Click '🔄 Generate All Charts & T-Tests' in the sidebar to render."
+)
 
 ==============================================================================
 
@@ -656,7 +665,7 @@ mime="text/csv",
 ==============================================================================
 
 
-TAB 6: LIVE NETWORK CAPTURE (TEMPORARY SESSION ONLY + RESET)
+TAB 6: LIVE NETWORK CAPTURE (MALAYSIA TIMEZONE + TEMPORARY SESSION ONLY)
 
 
 ==============================================================================
@@ -665,7 +674,8 @@ with tab_live:
 st.subheader("📡 Live Network Capture (Temporary Session Only)")
 st.markdown(
 "Real-time test for Throughput, Latency, Jitter & Packet Loss. "
-"Session data is temporary and does not modify results.csv or your main charts."
+"Session data is temporary and does not modify results.csv or your"
+" main charts."
 )
 if "live_capture_logs" not in st.session_state:
 st.session_state["live_capture_logs"] = []
@@ -681,7 +691,9 @@ st.session_state["live_capture_logs"] = []
 st.success("✅ Live Capture session data has been reset.")
 st.rerun()
 if start_live:
-with st.spinner("Measuring Latency, Jitter, Packet Loss & Throughput (~10s)..."):
+with st.spinner(
+"Measuring Latency, Jitter, Packet Loss & Throughput (~10s)..."
+):
 try:
 rtts = []
 lost = 0
@@ -721,7 +733,7 @@ else:
 status_label = "Low"
 st.session_state["live_capture_logs"].append({
 "Capture #": len(st.session_state["live_capture_logs"]) + 1,
-"Time": datetime.now().strftime("%H:%M:%S"),
+"Time (MYT)": datetime.now(MY_TZ).strftime("%I:%M:%S %p"),
 "Throughput (Mbps)": thr_mbps,
 "Latency (ms)": lat_ms,
 "Jitter (ms)": jit_ms,

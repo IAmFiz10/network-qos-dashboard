@@ -10,7 +10,7 @@ import urllib.request
 import pandas as pd
 import streamlit as st
 
-# 1. Page Configuration & Official FYP Title
+# 1. Page Configuration
 st.set_page_config(
     page_title=(
         "Comparative Performance Analysis of TCP and UDP Protocols Under"
@@ -21,53 +21,137 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# OPTION 1: CYBER DARK GRADIENT & GLASSMORPHISM STYLING
+# MODERN DARK BENTO UI STYLING (INSPIRED BY REFERENCE DESIGN)
 # ==============================================================================
 st.markdown(
     """
     <style>
-    /* Main App Dark Cyber Gradient Background */
-    [data-testid="stAppViewContainer"], .stApp {
-        background: linear-gradient(135deg, #0b132b 0%, #1c2541 50%, #0f172a 100%) !important;
-        color: #ffffff;
+    /* Outer Ambient Gradient Frame */
+    [data-testid="stAppViewContainer"] {
+        background: linear-gradient(135deg, #b8e986 0%, #8b8df2 50%, #6c63ff 100%) !important;
+        padding: 1.5rem;
     }
 
-    /* Transparent Top Header */
+    /* Main Obsidian Dashboard Container */
+    [data-testid="stMainBlockContainer"] {
+        background-color: #0d0e12 !important;
+        border-radius: 28px;
+        padding: 2.5rem 3rem !important;
+        box-shadow: 0 25px 60px rgba(0, 0, 0, 0.55);
+        max-width: 1400px;
+        margin: auto;
+        color: #f3f4f6;
+    }
+
     [data-testid="stHeader"] {
-        background: rgba(0, 0, 0, 0) !important;
+        background: transparent !important;
     }
 
-    /* Frosted Sidebar */
+    /* Frosted Dark Sidebar */
     [data-testid="stSidebar"] {
-        background: rgba(11, 19, 43, 0.85) !important;
-        backdrop-filter: blur(10px);
-        border-right: 1px solid rgba(255, 255, 255, 0.12);
+        background-color: #121318 !important;
+        border-right: 1px solid #22242c;
     }
 
-    /* Glassmorphism Cards for KPI Metrics */
-    [data-testid="stMetric"] {
-        background: rgba(255, 255, 255, 0.06);
-        backdrop-filter: blur(8px);
-        border: 1px solid rgba(255, 255, 255, 0.15);
-        padding: 16px 20px;
-        border-radius: 12px;
-        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35);
+    /* Pill-Shaped Top Navigation Tabs */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 8px;
+        background-color: #16181f;
+        padding: 6px;
+        border-radius: 999px;
+        border: 1px solid #232631;
+        width: fit-content;
+        margin-bottom: 1.5rem;
+    }
+
+    .stTabs [data-baseweb="tab"] {
+        height: 38px;
+        border-radius: 999px !important;
+        padding: 0 20px !important;
+        color: #9ca3af !important;
+        font-weight: 500;
+        border: none !important;
+        background-color: transparent !important;
+    }
+
+    .stTabs [aria-selected="true"] {
+        background-color: #ffffff !important;
+        color: #0d0e12 !important;
+        font-weight: 600 !important;
+    }
+
+    /* Dark Bento Cards */
+    .bento-card {
+        background-color: #14161d;
+        border: 1px solid #222530;
+        border-radius: 20px;
+        padding: 22px;
+        height: 100%;
+    }
+
+    .bento-title {
+        font-size: 0.95rem;
+        color: #9ca3af;
+        margin-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .hero-number {
+        font-size: 2.8rem;
+        font-weight: 700;
+        color: #ffffff;
+        line-height: 1.1;
+        margin: 8px 0;
+    }
+
+    .badge-green {
+        background-color: rgba(184, 233, 134, 0.15);
+        color: #b8e986;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+    }
+
+    .badge-purple {
+        background-color: rgba(139, 141, 242, 0.18);
+        color: #a5a6f6;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+    }
+
+    /* Custom Progress / Distribution Bars */
+    .bar-track {
+        background-color: #1f222d;
+        height: 28px;
+        border-radius: 8px;
+        overflow: hidden;
+        display: flex;
+        margin-top: 12px;
+    }
+
+    /* Status List Row */
+    .status-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 0;
+        border-bottom: 1px solid #1f222d;
+        font-size: 0.9rem;
+    }
+    .status-row:last-child {
+        border-bottom: none;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-st.title(
-    "🌐 Comparative Performance Analysis of TCP and UDP Protocols Under Diverse"
-    " Network Traffic Conditions in Higher Education Network Environment"
-)
-st.markdown(
-    "End-to-end pipeline: **PCAP Packet Extraction (`pcap_metrics.py`)** ➔"
-    " **Statistical Modeling (`stats_plots.py`)** ➔ **Web Visualization**"
-)
-
-# Detect if running locally on Windows (where Wireshark/tshark is installed) vs Cloud
+# Detect if running locally on Windows vs Cloud
 IS_LOCAL = shutil.which("tshark") is not None or os.name == "nt"
 
 # Auto-generate charts on first load if results.csv exists and charts folder is empty
@@ -85,8 +169,6 @@ if (
 # ==============================================================================
 # SIDEBAR CONTROLS
 # ==============================================================================
-
-# --- SECTION A: LIVE REAL-TIME WI-FI TEST (Visible on Local Laptop Only) ---
 if IS_LOCAL:
   st.sidebar.header("📡 1. Live Campus Wi-Fi Test")
   live_loc = st.sidebar.selectbox(
@@ -159,7 +241,6 @@ if IS_LOCAL:
 
   st.sidebar.divider()
 
-  # --- SECTION B: PROCESS NEW PCAP CAPTURE (Visible on Local Laptop Only) ---
   st.sidebar.header("📥 2. Process New PCAP Capture")
   uploaded_pcap = st.sidebar.file_uploader(
       "Upload .pcap / .pcapng file", type=["pcap", "pcapng"]
@@ -232,9 +313,7 @@ if IS_LOCAL:
 
   st.sidebar.divider()
 
-# --- SECTION C: UPLOAD CSV & UPDATE CHARTS (Visible Both Locally & Online) ---
 st.sidebar.header("📊 Update Statistical Graphs")
-
 uploaded_csv = st.sidebar.file_uploader(
     "Upload updated results.csv (Optional)", type=["csv"]
 )
@@ -256,63 +335,236 @@ if st.sidebar.button("🔄 Generate All Charts & T-Tests"):
           text=True,
       )
       if res_plot.returncode == 0:
-        st.sidebar.success("✅ All charts & T-Tests updated!")
-        st.rerun()
-      else:
-        st.sidebar.error(f"❌ Plot Error:\n{res_plot.stderr}")
+st.sidebar.success("✅ All charts & T-Tests updated!")
+st.rerun()
+else:
+st.sidebar.error(f"❌ Plot Error:\n{res_plot.stderr}")
 
-# ==============================================================================
-# MAIN DASHBOARD DISPLAY
-# ==============================================================================
+==============================================================================
 
-# 4. Top Summary KPI Cards (Live from results.csv)
+
+TOP HEADER & PILL NAVIGATION
+
+
+==============================================================================
+
+head_left, head_right = st.columns([3, 1])
+with head_left:
+st.markdown(
+"🌐 Campus Network QoS"
+""
+"Comparative Performance Analysis of TCP and UDP Protocols Under Diverse"
+" Network Traffic Conditions",
+unsafe_allow_html=True,
+)
+with head_right:
 if os.path.exists("results.csv"):
-  df_main = pd.read_csv("results.csv")
-  st.subheader("📌 Live Campus Network Overview")
-  c1, c2, c3, c4 = st.columns(4)
-  c1.metric("Total Test Runs", len(df_main))
-  c2.metric(
-      "Avg Throughput (Mbps)", f"{df_main['throughput_mbps'].mean():.2f}"
-  )
-  c3.metric("Avg Jitter (ms)", f"{df_main['jitter_ms'].mean():.2f}")
+df_top = pd.read_csv("results.csv")
+locs = ["All Locations"] + sorted(
+df_top["location"].astype(str).unique().tolist()
+)
+selected_loc_filter = st.selectbox(
+"Filter View", locs, label_visibility="collapsed"
+)
+else:
+selected_loc_filter = "All Locations"
 
-  cond_col = (
-      "detected_condition"
-      if "detected_condition" in df_main.columns
-      else "condition"
-  )
-  high_count = (
-      (df_main[cond_col].astype(str).str.title() == "High").sum()
-      if cond_col in df_main.columns
-      else 0
-  )
-  c4.metric("High Congestion Events", int(high_count))
-  st.divider()
+Pill Tabs
 
-# 5. Main Dashboard Tabs (All 4 Original Tabs + Tab 5 Live Network Capture)
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "📈 Congestion Timeline",
-    "📊 TCP vs UDP Comparisons",
-    "🧪 Statistical T-Test & Summary",
-    "📋 Master & Split Datasets",
-    "📡 Live Network Capture",
+tab_overview, tab_timeline, tab_compare, tab_ttest, tab_data, tab_live = (
+st.tabs([
+"Dashboard",
+"Timeline",
+"TCP vs UDP",
+"T-Test & Summary",
+"Datasets",
+"Live Capture",
 ])
+)
 
-# --- TAB 1: CONGESTION TIMELINE ---
-with tab1:
-  st.subheader("Campus Network Congestion Timeline")
-  timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
+==============================================================================
+
+
+TAB 1: DASHBOARD (BENTO GRID MATCHING REFERENCE IMAGE)
+
+
+==============================================================================
+
+with tab_overview:
+if os.path.exists("results.csv"):
+df_main = pd.read_csv("results.csv")
+if selected_loc_filter != "All Locations":
+df_main = df_main[df_main["location"] == selected_loc_filter]
+cond_col = (
+"detected_condition"
+if "detected_condition" in df_main.columns
+else "condition"
+)
+total_runs = len(df_main)
+avg_thr = df_main["throughput_mbps"].mean() if total_runs > 0 else 0.0
+avg_jit = df_main["jitter_ms"].mean() if total_runs > 0 else 0.0
+avg_lat = (
+df_main["latency_ms"].dropna().mean()
+if "latency_ms" in df_main.columns and not df_main["latency_ms"].dropna().empty
+else 0.0
+)
+low_cnt = (
+(df_main[cond_col].astype(str).str.title() == "Low").sum()
+if cond_col in df_main.columns
+else 0
+)
+med_cnt = (
+(df_main[cond_col].astype(str).str.title() == "Medium").sum()
+if cond_col in df_main.columns
+else 0
+)
+high_cnt = (
+(df_main[cond_col].astype(str).str.title() == "High").sum()
+if cond_col in df_main.columns
+else 0
+)
+low_pct = round((low_cnt / total_runs) * 100) if total_runs > 0 else 0
+med_pct = round((med_cnt / total_runs) * 100) if total_runs > 0 else 0
+high_pct = round((high_cnt / total_runs) * 100) if total_runs > 0 else 0
+# --- HERO SECTION (SPLIT LEFT SUMMARY + RIGHT DISTRIBUTION BARS) ---
+hero_left, hero_right = st.columns([1.1, 1.4])
+with hero_left:
+st.markdown(
+f"""
+
+Average Campus Throughput
+{avg_thr:.2f} Mbps
+{total_runs} Runs
+
+
+Avg Jitter: {avg_jit:.2f} ms  • 
+Avg Latency: {avg_lat:.2f} ms
+
+
+""",
+unsafe_allow_html=True,
+)
+with hero_right:
+st.markdown(
+f"""
+
+
+Traffic Congestion Distribution
+Auto-Detected
+
+
+● Low: {low_cnt} ({low_pct}%)
+● Medium: {med_cnt} ({med_pct}%)
+● High: {high_cnt} ({high_pct}%)
+
+
+
+
+
+
+
+Optimal (≥ 8.5 Mbps)
+Moderate (5.0 - 8.5 Mbps)
+Congested (< 5.0 Mbps)
+
+
+""",
+unsafe_allow_html=True,
+)
+st.markdown("", unsafe_allow_html=True)
+# --- BOTTOM 3-COLUMN BENTO GRID ---
+b1, b2, b3 = st.columns([1.15, 1.0, 1.05])
+# Column 1: Analytics Trend Chart (TCP vs UDP Line)
+with b1:
+st.markdown(
+"📈 Throughput"
+" Trend (TCP vs UDP)Mbps",
+unsafe_allow_html=True,
+)
+if "protocol" in df_main.columns and len(df_main) > 0:
+pivot_df = (
+df_main.reset_index()
+.pivot_table(
+index="index",
+columns="protocol",
+values="throughput_mbps",
+aggfunc="mean",
+)
+.ffill()
+)
+st.line_chart(
+pivot_df, color=["#b8e986", "#8b8df2"][: len(pivot_df.columns)], height=220
+)
+st.markdown("", unsafe_allow_html=True)
+# Column 2: Activity by Location / Condition Matrix
+with b2:
+st.markdown(
+"🌐 Activity"
+" by LocationMean Mbps",
+unsafe_allow_html=True,
+)
+if "location" in df_main.columns and len(df_main) > 0:
+loc_summary = (
+df_main.groupby("location")["throughput_mbps"]
+.mean()
+.sort_values(ascending=False)
+)
+st.bar_chart(loc_summary, color="#8b8df2", height=220)
+st.markdown("", unsafe_allow_html=True)
+# Column 3: Recent Test Runs Feed (Matching Right Transaction List)
+with b3:
+st.markdown(
+"🕒 Recent"
+" Network CapturesLatest 5",
+unsafe_allow_html=True,
+)
+recent_df = df_main.tail(5).iloc[::-1]
+rows_html = ""
+for _, r in recent_df.iterrows():
+loc_name = r.get("location", "Campus")
+proto_name = r.get("protocol", "TCP")
+thr_val = r.get("throughput_mbps", 0.0)
+cond_val = str(r.get(cond_col, "Low")).title()
+badge_cls = "badge-green" if cond_val == "Low" else "badge-purple"
+rows_html += f"""
+
+
+{loc_name}
+{r.get('time', '')}
+
+{proto_name} • {cond_val}
+{thr_val:.2f} Mbps
+
+"""
+st.markdown(rows_html + "", unsafe_allow_html=True)
+else:
+st.warning("⚠️ results.csv not found. Upload it in the sidebar to populate the dashboard.")
+
+==============================================================================
+
+
+TAB 2: CONGESTION TIMELINE
+
+
+==============================================================================
+
+with tab_timeline:
+st.subheader("Campus Network Congestion Timeline")
+timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
 if os.path.exists(timeline_path):
 st.image(timeline_path, use_container_width=True)
 else:
-st.info(
-"No timeline chart yet. Click 'Generate All Charts & T-Tests' on"
-" the left sidebar."
-)
+st.info("Click '🔄 Generate All Charts & T-Tests' in the sidebar to render.")
 
---- TAB 2: TCP VS UDP BAR CHARTS ---
+==============================================================================
 
-with tab2:
+
+TAB 3: TCP VS UDP BAR CHARTS
+
+
+==============================================================================
+
+with tab_compare:
 st.subheader("TCP vs UDP Performance Across Auto-Detected Congestion Levels")
 metric_charts = {
 "Throughput (Mbps)": "throughput_mbps.png",
@@ -333,9 +585,15 @@ st.image(img_path, use_container_width=True)
 if not found:
 st.info("No comparison bar charts generated yet.")
 
---- TAB 3: T-TEST & SUMMARY TABLES ---
+==============================================================================
 
-with tab3:
+
+TAB 4: T-TEST & SUMMARY TABLES
+
+
+==============================================================================
+
+with tab_ttest:
 col1, col2 = st.columns(2)
 with col1:
 st.subheader("📑 Descriptive Summary (Mean, Std, 95% CI)")
@@ -350,9 +608,15 @@ st.dataframe(pd.read_csv("ttest.csv"), use_container_width=True)
 else:
 st.warning("'ttest.csv' not generated yet.")
 
---- TAB 4: RAW & AUTO-SPLIT DATASETS ---
+==============================================================================
 
-with tab4:
+
+TAB 5: DATASETS
+
+
+==============================================================================
+
+with tab_data:
 st.subheader("📋 Dataset Explorer")
 dataset_choice = st.selectbox(
 "Choose dataset view:",
@@ -382,24 +646,26 @@ file_name = "results_High.csv"
 else:
 file_name = "results.csv"
 st.dataframe(df_view, use_container_width=True)
-csv_bytes = df_view.to_csv(index=False).encode("utf-8")
 st.download_button(
 label=f"⬇️ Download {file_name}",
-data=csv_bytes,
+data=df_view.to_csv(index=False).encode("utf-8"),
 file_name=file_name,
 mime="text/csv",
 )
-else:
-st.info("'results.csv' not found yet.")
 
---- TAB 5: LIVE NETWORK CAPTURE (TEMPORARY SESSION ONLY + RESET) ---
+==============================================================================
 
-with tab5:
+
+TAB 6: LIVE NETWORK CAPTURE (TEMPORARY SESSION ONLY + RESET)
+
+
+==============================================================================
+
+with tab_live:
 st.subheader("📡 Live Network Capture (Temporary Session Only)")
 st.markdown(
 "Real-time test for Throughput, Latency, Jitter & Packet Loss. "
-"Session data here is temporary and does not modify results.csv or"
-" your main study charts."
+"Session data is temporary and does not modify results.csv or your main charts."
 )
 if "live_capture_logs" not in st.session_state:
 st.session_state["live_capture_logs"] = []
@@ -415,9 +681,7 @@ st.session_state["live_capture_logs"] = []
 st.success("✅ Live Capture session data has been reset.")
 st.rerun()
 if start_live:
-with st.spinner(
-"Measuring Latency, Jitter, Packet Loss & Throughput (~10 seconds)..."
-):
+with st.spinner("Measuring Latency, Jitter, Packet Loss & Throughput (~10s)..."):
 try:
 rtts = []
 lost = 0
@@ -470,10 +734,6 @@ st.error(f"❌ Network test error: {e}")
 if len(st.session_state["live_capture_logs"]) > 0:
 latest = st.session_state["live_capture_logs"][-1]
 st.divider()
-st.markdown(
-f"Latest Reading (Capture #{latest['Capture #']} — Status:"
-f" {latest['Congestion Status']})"
-)
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("Throughput (Mbps)", f"{latest['Throughput (Mbps)']} Mbps")
 m2.metric("Latency (ms)", f"{latest['Latency (ms)']} ms")
@@ -481,19 +741,18 @@ m3.metric("Jitter (ms)", f"{latest['Jitter (ms)']} ms")
 m4.metric("Packet Loss (%)", f"{latest['Packet Loss (%)']} %")
 df_live = pd.DataFrame(st.session_state["live_capture_logs"])
 if len(df_live) > 1:
-st.subheader("📈 Session Live Capture Trend")
 c_left, c_right = st.columns(2)
 with c_left:
 st.caption("Throughput (Mbps)")
-st.line_chart(df_live.set_index("Capture #")["Throughput (Mbps)"])
+st.line_chart(
+df_live.set_index("Capture #")["Throughput (Mbps)"], color="#b8e986"
+)
 with c_right:
 st.caption("Latency & Jitter (ms)")
 st.line_chart(
-df_live.set_index("Capture #")[["Latency (ms)", "Jitter (ms)"]]
+df_live.set_index("Capture #")[["Latency (ms)", "Jitter (ms)"]],
+color=["#8b8df2", "#f87171"],
 )
-st.subheader("📋 Session Live Capture Log (Temporary)")
 st.dataframe(df_live, use_container_width=True)
 else:
-st.info(
-"Click '▶️ Start Live Capture' above to test your current network."
-)
+st.info("Click '▶️ Start Live Capture' above to test your current network.")

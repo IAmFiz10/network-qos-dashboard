@@ -1,8 +1,9 @@
-import csv
-from datetime import datetime
 import os
 import subprocess
 import sys
+import statistics
+import time
+import urllib.request
 import pandas as pd
 import streamlit as st
 
@@ -37,78 +38,67 @@ if (
     )
 
 # ==============================================================================
-# SIDEBAR CONTROLS (SEMUA BAHAGIAN DIKEKALKAN)
+# SIDEBAR CONTROLS
 # ==============================================================================
 
-# --- SECTION 1: LIVE REAL-TIME WI-FI TEST ---
-st.sidebar.header("📡 1. Live Campus Wi-Fi Test")
-live_loc = st.sidebar.selectbox(
-    "Current Campus Location:",
-    ["FSKM", "Collage", "Library", "Cafeteria"],
-    key="live_loc",
-)
-live_proto = st.sidebar.selectbox(
-    "Log As Protocol:", ["TCP", "UDP"], key="live_proto"
-)
+# --- SECTION 1: LIVE NETWORK CHECK ONLY (TIDAK DISIMPAN KE CSV / GRAF) ---
+st.sidebar.header("📡 1. Live Wi-Fi Check (View Only)")
+st.sidebar.caption("Ujian pantas rangkaian semasa (tidak disimpan ke dalam dataset/graf).")
 
-if st.sidebar.button("📶 Test Current Wi-Fi Now", type="primary"):
-    with st.spinner("Testing current Wi-Fi connection (~15 seconds)..."):
+if st.sidebar.button("📶 Check Live Network Now", type="primary"):
+    with st.spinner("Mengukur Latency, Jitter, Packet Loss & Throughput (~10 saat)..."):
         try:
-            import speedtest
+            # A. Ukur Latency, Jitter & Packet Loss melalui 10 ujian sambungan TCP/HTTP pantas
+            rtts = []
+            lost = 0
+            total_probes = 10
+            test_url = "https://google.com"
 
-            st_net = speedtest.Speedtest(secure=True)
-            st_net.get_best_server()
-            dl_mbps = round(st_net.download() / 1e6, 3)
-            ping_ms = round(st_net.results.ping, 3)
+            for _ in range(total_probes):
+                t0 = time.perf_counter()
+                try:
+                    req = urllib.request.urlopen(test_url, timeout=2.0)
+                    req.read()
+                    t1 = time.perf_counter()
+                    rtts.append((t1 - t0) * 1000.0)
+                except Exception:
+                    lost += 1
+                time.sleep(0.1)
 
-            if dl_mbps < 5.0:
-                cond = "High"
-            elif dl_mbps < 8.5:
-                cond = "Medium"
+            packet_loss_pct = round((lost / total_probes) * 100.0, 2)
+            latency_ms = round(statistics.mean(rtts), 2) if rtts else 0.0
+            if len(rtts) > 1:
+                diffs = [abs(rtts[i] - rtts[i - 1]) for i in range(1, len(rtts))]
+                jitter_ms = round(statistics.mean(diffs), 2)
             else:
-                cond = "Low"
+                jitter_ms = 0.0
 
-            now = datetime.now()
-            new_row = {
-                "date": now.strftime("%Y-%m-%d"),
-                "time": now.strftime("%H:%M"),
-                "location": live_loc,
-                "scheduled_condition": "Live_Test",
-                "detected_condition": cond,
-                "protocol": live_proto,
-                "run": "Live",
-                "throughput_mbps": dl_mbps,
-                "latency_ms": ping_ms,
-                "jitter_ms": 0.0,
-                "packet_loss_pct": 0.0,
-                "retransmissions": 0,
-                "packets": 0,
-                "duration_s": 15.0,
-                "file": "Live_WiFi_Test",
-                "note": "Real-time Wi-Fi test",
+            # B. Ukur Throughput (Mbps) melalui muat turun sampel 5MB
+            dl_start = time.perf_counter()
+            dl_req = urllib.request.urlopen("https://cloudflare.com", timeout=10.0)
+            dl_data = dl_req.read()
+            dl_duration = time.perf_counter() - dl_start
+            throughput_mbps = round((len(dl_data) * 8) / (dl_duration * 1e6), 2) if dl_duration > 0 else 0.0
+
+            # C. Klasifikasi Status Kesesakan (Sama seperti pcap_metrics.py)
+            if throughput_mbps < 5.0 or packet_loss_pct > 5.0:
+                cond_status = "🔴 High Congestion"
+            elif throughput_mbps < 8.5 or packet_loss_pct > 1.0:
+                cond_status = "🟠 Medium Congestion"
+            else:
+                cond_status = "🟢 Low Congestion"
+
+            # Simpan keputusan sementara dalam session_state (hilang bila refresh, tidak usik CSV)
+            st.session_state["live_check_result"] = {
+                "throughput": throughput_mbps,
+                "latency": latency_ms,
+                "jitter": jitter_ms,
+                "loss": packet_loss_pct,
+                "status": cond_status,
             }
-
-            file_exists = os.path.exists("results.csv")
-            with open("results.csv", "a", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=list(new_row.keys()))
-                if not file_exists:
-                    writer.writeheader()
-                writer.writerow(new_row)
-
-            if os.path.exists("stats_plots.py"):
-                subprocess.run(
-                    [sys.executable, "stats_plots.py", "results.csv"],
-                    capture_output=True,
-                    text=True,
-                )
-
-            st.sidebar.success(
-                f"✅ Speed: {dl_mbps} Mbps | Ping: {ping_ms} ms | Congestion: {cond}"
-            )
-            st.rerun()
-
+            st.sidebar.success("✅ Ujian selesai!")
         except Exception as e:
-            st.sidebar.error(f"❌ Wi-Fi test error: {e}")
+            st.sidebar.error(f"❌ Gagal menguji rangkaian: {e}")
 
 st.sidebar.divider()
 
@@ -217,10 +207,21 @@ if st.sidebar.button("🔄 Generate All Charts & T-Tests"):
 # MAIN DASHBOARD DISPLAY
 # ==============================================================================
 
+# Paparan Keputusan Live Check (Hanya muncul apabila butang ditekan, tidak simpan ke CSV)
+if "live_check_result" in st.session_state:
+    res = st.session_state["live_check_result"]
+    st.info(f"📡 **Live Wi-Fi Diagnostic Result (View Only — Not Saved):** {res['status']}")
+    lc1, lc2, lc3, lc4 = st.columns(4)
+    lc1.metric("Live Throughput", f"{res['throughput']} Mbps")
+    lc2.metric("Live Latency", f"{res['latency']} ms")
+    lc3.metric("Live Jitter", f"{res['jitter']} ms")
+    lc4.metric("Live Packet Loss", f"{res['loss']} %")
+    st.divider()
+
 # 4. Top Summary KPI Cards (Live from results.csv)
 if os.path.exists("results.csv"):
     df_main = pd.read_csv("results.csv")
-    st.subheader("📌 Live Campus Network Overview")
+    st.subheader("📌 Saved Dataset Overview (`results.csv`)")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Total Test Runs", len(df_main))
     c2.metric(
@@ -240,8 +241,6 @@ if os.path.exists("results.csv"):
     )
     c4.metric("High Congestion Events", int(high_count))
     st.divider()
-else:
-    st.warning("⚠️ Fail `results.csv` tidak dijumpai. Sila muat naik `results.csv` di sebelah kiri atau pastikan fail tersebut ada di dalam GitHub.")
 
 # 5. Main Dashboard Tabs
 tab1, tab2, tab3, tab4 = st.tabs([
@@ -265,20 +264,3 @@ with tab1:
 
 # --- TAB 2: TCP VS UDP BAR CHARTS ---
 with tab2:
-    st.subheader("TCP vs UDP Performance Across Auto-Detected Congestion Levels")
-    metric_charts = {
-        "Throughput (Mbps)": "throughput_mbps.png",
-        "Latency (ms)": "latency_ms.png",
-        "Jitter (ms)": "jitter_ms.png",
-        "Packet Loss (%)": "packet_loss_pct.png",
-        "Retransmissions (Count)": "retransmissions.png",
-    }
-
-    cols = st.columns(2)
-    found = False
-    for idx, (title, filename) in enumerate(metric_charts.items()):
-        img_path = os.path.join("charts", filename)
-        if os.path.exists(img_path):
-            found = True
-            with cols[idx % 2]:
-                st.markdown(f"**{title}**")

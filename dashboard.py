@@ -1,3 +1,4 @@
+import base64
 import csv
 from datetime import datetime
 import os
@@ -19,6 +20,59 @@ st.set_page_config(
     ),
     layout="wide",
 )
+
+# ==============================================================================
+# VIDEO / GIF BACKGROUND STYLING (bg_gif.mp4)
+# ==============================================================================
+@st.cache_data(show_spinner=False)
+def _encode_video(video_file):
+    """Read and base64-encode the video once (cached across reruns)."""
+    with open(video_file, "rb") as f:
+        return base64.b64encode(f.read()).decode()
+
+
+def set_video_background(video_file):
+    if not os.path.exists(video_file):
+        return
+    encoded = _encode_video(video_file)
+
+    # NOTE: no indentation / blank lines inside the HTML string, otherwise the
+    # Markdown parser can treat it as a code block or end the HTML block early.
+    html = (
+        "<style>"
+        # Make the main container transparent so the video is visible
+        ".stApp { background: transparent; }"
+        '[data-testid="stHeader"] { background: rgba(0, 0, 0, 0); }'
+        '[data-testid="stSidebar"] { background: rgba(11, 19, 43, 0.82);'
+        " backdrop-filter: blur(8px);"
+        " border-right: 1px solid rgba(255, 255, 255, 0.12); }"
+        # Glassmorphism cards for KPI metrics
+        '[data-testid="stMetric"] { background: rgba(15, 23, 42, 0.72);'
+        " backdrop-filter: blur(6px);"
+        " border: 1px solid rgba(255, 255, 255, 0.15);"
+        " padding: 15px 20px; border-radius: 12px;"
+        " box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); }"
+        # Full-screen background video + dark overlay
+        "#bg-video-container { position: fixed; top: 0; left: 0;"
+        " width: 100vw; height: 100vh; z-index: -2; overflow: hidden; }"
+        "#bg-video-container video { width: 100%; height: 100%;"
+        " object-fit: cover; }"
+        "#bg-video-overlay { position: fixed; top: 0; left: 0;"
+        " width: 100vw; height: 100vh;"
+        " background: rgba(8, 13, 28, 0.78); z-index: -1; }"
+        "</style>"
+        '<div id="bg-video-container">'
+        "<video autoplay loop muted playsinline>"
+        f'<source src="data:video/mp4;base64,{encoded}" type="video/mp4">'
+        "</video></div>"
+        '<div id="bg-video-overlay"></div>'
+    )
+    st.markdown(html, unsafe_allow_html=True)
+
+
+# Enable the video background if the file exists
+set_video_background("bg_gif.mp4")
+
 st.title(
     "🌐 Comparative Performance Analysis of TCP and UDP Protocols Under Diverse"
     " Network Traffic Conditions in Higher Education Network Environment"

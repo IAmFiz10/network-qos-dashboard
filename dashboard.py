@@ -22,56 +22,101 @@ st.set_page_config(
 )
 
 # ==============================================================================
-# VIDEO / GIF BACKGROUND STYLING (bg_gif.mp4)
+# CUSTOM BACKGROUND STYLING (AUTO-DETECTS VIDEO, GIF, IMAGE, OR CYBER GRADIENT)
 # ==============================================================================
+BG_CANDIDATES = [
+    "bg_gif.mp4",
+    "bg_gif.gif",
+    "bg_gif.webm",
+    "bg_gif.jpg",
+    "bg_gif.png",
+    "bg.mp4",
+    "bg.gif",
+]
+
+# Glassmorphism & transparent layer CSS shared across all modes.
+# Kept on single lines with no indentation/blank lines so the Markdown parser
+# never mistakes the injected HTML for a code block.
+BASE_CSS = (
+    '[data-testid="stHeader"] { background: rgba(0, 0, 0, 0) !important; }'
+    '[data-testid="stSidebar"] { background: rgba(11, 19, 43, 0.85) !important;'
+    " backdrop-filter: blur(8px);"
+    " border-right: 1px solid rgba(255, 255, 255, 0.12); }"
+    '[data-testid="stMetric"] { background: rgba(15, 23, 42, 0.75);'
+    " backdrop-filter: blur(6px);"
+    " border: 1px solid rgba(255, 255, 255, 0.15);"
+    " padding: 15px 20px; border-radius: 12px;"
+    " box-shadow: 0 4px 15px rgba(0, 0, 0, 0.35); }"
+)
+
+MIME_TYPES = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".gif": "image/gif",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+}
+
+
 @st.cache_data(show_spinner=False)
-def _encode_video(video_file):
-    """Read and base64-encode the video once (cached across reruns)."""
-    with open(video_file, "rb") as f:
+def _encode_file(path):
+    """Read and base64-encode the background file once (cached across reruns)."""
+    with open(path, "rb") as f:
         return base64.b64encode(f.read()).decode()
 
 
-def set_video_background(video_file):
-    if not os.path.exists(video_file):
-        return
-    encoded = _encode_video(video_file)
+def set_custom_background():
+    found_file = next((f for f in BG_CANDIDATES if os.path.exists(f)), None)
 
-    # NOTE: no indentation / blank lines inside the HTML string, otherwise the
-    # Markdown parser can treat it as a code block or end the HTML block early.
-    html = (
-        "<style>"
-        # Make the main container transparent so the video is visible
-        ".stApp { background: transparent; }"
-        '[data-testid="stHeader"] { background: rgba(0, 0, 0, 0); }'
-        '[data-testid="stSidebar"] { background: rgba(11, 19, 43, 0.82);'
-        " backdrop-filter: blur(8px);"
-        " border-right: 1px solid rgba(255, 255, 255, 0.12); }"
-        # Glassmorphism cards for KPI metrics
-        '[data-testid="stMetric"] { background: rgba(15, 23, 42, 0.72);'
-        " backdrop-filter: blur(6px);"
-        " border: 1px solid rgba(255, 255, 255, 0.15);"
-        " padding: 15px 20px; border-radius: 12px;"
-        " box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); }"
-        # Full-screen background video + dark overlay
-        "#bg-video-container { position: fixed; top: 0; left: 0;"
-        " width: 100vw; height: 100vh; z-index: -2; overflow: hidden; }"
-        "#bg-video-container video { width: 100%; height: 100%;"
-        " object-fit: cover; }"
-        "#bg-video-overlay { position: fixed; top: 0; left: 0;"
-        " width: 100vw; height: 100vh;"
-        " background: rgba(8, 13, 28, 0.78); z-index: -1; }"
-        "</style>"
-        '<div id="bg-video-container">'
-        "<video autoplay loop muted playsinline>"
-        f'<source src="data:video/mp4;base64,{encoded}" type="video/mp4">'
-        "</video></div>"
-        '<div id="bg-video-overlay"></div>'
-    )
+    # No background file found -> cyber gradient
+    if not found_file:
+        html = (
+            "<style>"
+            '[data-testid="stAppViewContainer"], .stApp {'
+            " background: linear-gradient(135deg, #0b132b 0%, #1c2541 50%,"
+            " #0f172a 100%) !important; }"
+            + BASE_CSS
+            + "</style>"
+        )
+        st.markdown(html, unsafe_allow_html=True)
+        return
+
+    encoded = _encode_file(found_file)
+    ext = os.path.splitext(found_file)[1].lower()
+    mime = MIME_TYPES.get(ext, "application/octet-stream")
+
+    if ext in (".mp4", ".webm"):
+        html = (
+            "<style>"
+            '[data-testid="stAppViewContainer"], .stApp, .main {'
+            " background: transparent !important; }"
+            + BASE_CSS
+            + "#bg-video { position: fixed; right: 0; bottom: 0;"
+            " min-width: 100%; min-height: 100%; width: auto; height: auto;"
+            " z-index: -2; object-fit: cover; filter: brightness(0.32); }"
+            "</style>"
+            '<video autoplay loop muted playsinline id="bg-video">'
+            f'<source src="data:{mime};base64,{encoded}" type="{mime}">'
+            "</video>"
+        )
+    else:
+        html = (
+            "<style>"
+            '[data-testid="stAppViewContainer"], .stApp {'
+            " background-image: linear-gradient(rgba(8, 13, 28, 0.72),"
+            " rgba(8, 13, 28, 0.82)),"
+            f' url("data:{mime};base64,{encoded}") !important;'
+            " background-size: cover !important;"
+            " background-position: center !important;"
+            " background-attachment: fixed !important; }"
+            + BASE_CSS
+            + "</style>"
+        )
     st.markdown(html, unsafe_allow_html=True)
 
 
-# Enable the video background if the file exists
-set_video_background("bg_gif.mp4")
+set_custom_background()
 
 st.title(
     "🌐 Comparative Performance Analysis of TCP and UDP Protocols Under Diverse"
@@ -317,7 +362,7 @@ if os.path.exists("results.csv"):
     c4.metric("High Congestion Events", int(high_count))
     st.divider()
 
-# 5. Main Dashboard Tabs
+# 5. Main Dashboard Tabs (All 4 Original Tabs + Tab 5 Live Network Capture)
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "📈 Congestion Timeline",
     "📊 TCP vs UDP Comparisons",
@@ -417,12 +462,12 @@ with tab4:
     else:
         st.info("'results.csv' not found yet.")
 
-# --- TAB 5: LIVE NETWORK CAPTURE (TEMPORARY / VIEW ONLY + RESET) ---
+# --- TAB 5: LIVE NETWORK CAPTURE (TEMPORARY SESSION ONLY + RESET) ---
 with tab5:
     st.subheader("📡 Live Network Capture (Temporary Session Only)")
     st.markdown(
         "Real-time test for Throughput, Latency, Jitter & Packet Loss. "
-        "Data here is temporary and does not modify results.csv or the original study charts."
+        "Session data here is temporary and does not modify results.csv or your main study charts."
     )
 
     if "live_capture_logs" not in st.session_state:
@@ -438,7 +483,7 @@ with tab5:
 
     if reset_live:
         st.session_state["live_capture_logs"] = []
-        st.success("✅ Live Capture data has been reset.")
+        st.success("✅ Live Capture session data has been reset.")
         st.rerun()
 
     if start_live:
@@ -497,7 +542,7 @@ with tab5:
                 })
                 st.rerun()
             except Exception as e:
-                st.error(f"❌ Error during network test: {e}")
+                st.error(f"❌ Network test error: {e}")
 
     if len(st.session_state["live_capture_logs"]) > 0:
         latest = st.session_state["live_capture_logs"][-1]
@@ -514,7 +559,7 @@ with tab5:
 
         df_live = pd.DataFrame(st.session_state["live_capture_logs"])
         if len(df_live) > 1:
-            st.subheader("📈 Live Capture Trend (This Session)")
+            st.subheader("📈 Session Live Capture Trend")
             c_left, c_right = st.columns(2)
             with c_left:
                 st.caption("Throughput (Mbps)")
@@ -525,9 +570,9 @@ with tab5:
                     df_live.set_index("Capture #")[["Latency (ms)", "Jitter (ms)"]]
                 )
 
-        st.subheader("📋 Live Capture Session Log (Temporary)")
+        st.subheader("📋 Session Live Capture Log (Temporary)")
         st.dataframe(df_live, use_container_width=True)
     else:
         st.info(
-            "Click '▶️ Start Live Capture' above to start testing the current network."
+            "Click '▶️ Start Live Capture' above to test your current network."
         )

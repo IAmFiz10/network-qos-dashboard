@@ -367,8 +367,8 @@ with tab4:
 with tab5:
     st.subheader("📡 Live Network Capture (Temporary Session Only)")
     st.markdown(
-        "Ujian masa nyata untuk Throughput, Latency, Jitter & Packet Loss. "
-        "Data di sini bersifat sementara dan tidak mengubah results.csv atau graf kajian asal."
+        "Real-time test for Throughput, Latency, Jitter & Packet Loss. "
+        "Data here is temporary and does not modify results.csv or the original study charts."
     )
 
     if "live_capture_logs" not in st.session_state:
@@ -384,12 +384,12 @@ with tab5:
 
     if reset_live:
         st.session_state["live_capture_logs"] = []
-        st.success("✅ Data Live Capture telah ditetapkan semula (reset).")
+        st.success("✅ Live Capture data has been reset.")
         st.rerun()
 
     if start_live:
         with st.spinner(
-            "Mengukur Latency, Jitter, Packet Loss & Throughput (~10 saat)..."
+            "Measuring Latency, Jitter, Packet Loss & Throughput (~10 seconds)..."
         ):
             try:
                 rtts = []
@@ -443,13 +443,13 @@ with tab5:
                 })
                 st.rerun()
             except Exception as e:
-                st.error(f"❌ Ralat semasa ujian rangkaian: {e}")
+                st.error(f"❌ Error during network test: {e}")
 
     if len(st.session_state["live_capture_logs"]) > 0:
         latest = st.session_state["live_capture_logs"][-1]
         st.divider()
         st.markdown(
-            f"**Bacaan Terkini (Capture #{latest['Capture #']} — "
+            f"**Latest Reading (Capture #{latest['Capture #']} — "
             f"Status: {latest['Congestion Status']})**"
         )
         m1, m2, m3, m4 = st.columns(4)
@@ -460,7 +460,7 @@ with tab5:
 
         df_live = pd.DataFrame(st.session_state["live_capture_logs"])
         if len(df_live) > 1:
-            st.subheader("📈 Trend Live Capture Sesi Ini")
+            st.subheader("📈 Live Capture Trend (This Session)")
             c_left, c_right = st.columns(2)
             with c_left:
                 st.caption("Throughput (Mbps)")
@@ -471,9 +471,9 @@ with tab5:
                     df_live.set_index("Capture #")[["Latency (ms)", "Jitter (ms)"]]
                 )
 
-        st.subheader("📋 Log Sesi Live Capture (Sementara)")
+        st.subheader("📋 Live Capture Session Log (Temporary)")
         st.dataframe(df_live, use_container_width=True)
     else:
         st.info(
-            "Klik '▶️ Start Live Capture' di atas untuk mula menguji rangkaian semasa."
+            "Click '▶️ Start Live Capture' above to start testing the current network."
         )

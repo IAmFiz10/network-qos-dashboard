@@ -66,47 +66,85 @@ def _encode_file(path):
         return base64.b64encode(f.read()).decode()
 
 
+def find_background():
+    """Return (path, is_static). Looks in ./static first, then the app folder."""
+    for folder in ("static", "."):
+        for name in BG_CANDIDATES:
+            path = os.path.join(folder, name)
+            if os.path.exists(path):
+                return path, folder == "static"
+    return None, False
+
+
 def set_custom_background():
-    found_file = next((f for f in BG_CANDIDATES if os.path.exists(f)), None)
+    path, is_static = find_background()
 
     # No background file found -> cyber gradient
-    if not found_file:
-        html = (
+    if not path:
+        st.markdown(
             "<style>"
-            '[data-testid="stAppViewContainer"], .stApp {'
-            " background: linear-gradient(135deg, #0b132b 0%, #1c2541 50%,"
-            " #0f172a 100%) !important; }"
+            '[data-testid="stApp"], [data-testid="stAppViewContainer"], .stApp {'
+            " background:"
+            " radial-gradient(circle at 15% 20%, rgba(0, 229, 255, 0.18), transparent 40%),"
+            " radial-gradient(circle at 85% 25%, rgba(124, 77, 255, 0.18), transparent 45%),"
+            " radial-gradient(circle at 50% 95%, rgba(0, 255, 170, 0.10), transparent 45%),"
+            " linear-gradient(rgba(0, 229, 255, 0.07) 1px, transparent 1px),"
+            " linear-gradient(90deg, rgba(0, 229, 255, 0.07) 1px, transparent 1px),"
+            " linear-gradient(135deg, #050a18 0%, #0b132b 50%, #0a1022 100%)"
+            " !important;"
+            " background-size: auto, auto, auto, 44px 44px, 44px 44px, auto !important;"
+            " background-attachment: fixed !important; }"
             + BASE_CSS
-            + "</style>"
+            + "</style>",
+            unsafe_allow_html=True,
         )
-        st.markdown(html, unsafe_allow_html=True)
         return
 
-    encoded = _encode_file(found_file)
-    ext = os.path.splitext(found_file)[1].lower()
+    name = os.path.basename(path)
+    ext = os.path.splitext(name)[1].lower()
     mime = MIME_TYPES.get(ext, "application/octet-stream")
+
+    # Preferred: Streamlit static file serving (no base64, fast and reliable).
+    # Fallback: embed as base64 (only sensible for small files).
+    if is_static:
+        src = f"app/static/{name}"
+    else:
+        if os.path.getsize(path) > 8 * 1024 * 1024:
+            st.warning(
+                f"Background '{name}' is larger than 8 MB. Move it into a "
+                "'static/' folder and enable static serving (see "
+                ".streamlit/config.toml) so it can load."
+            )
+            return
+        src = f"data:{mime};base64,{_encode_file(path)}"
+
+    transparent = (
+        '[data-testid="stApp"], [data-testid="stAppViewContainer"],'
+        ' [data-testid="stMain"], .stApp, .main {'
+        " background: transparent !important; }"
+    )
 
     if ext in (".mp4", ".webm"):
         html = (
             "<style>"
-            '[data-testid="stAppViewContainer"], .stApp, .main {'
-            " background: transparent !important; }"
+            + transparent
             + BASE_CSS
-            + "#bg-video { position: fixed; right: 0; bottom: 0;"
-            " min-width: 100%; min-height: 100%; width: auto; height: auto;"
-            " z-index: -2; object-fit: cover; filter: brightness(0.32); }"
+            + "#bg-video { position: fixed; top: 0; left: 0; width: 100vw;"
+            " height: 100vh; object-fit: cover; z-index: -2; }"
+            "#bg-overlay { position: fixed; top: 0; left: 0; width: 100vw;"
+            " height: 100vh; background: rgba(8, 13, 28, 0.55); z-index: -1;"
+            " pointer-events: none; }"
             "</style>"
-            '<video autoplay loop muted playsinline id="bg-video">'
-            f'<source src="data:{mime};base64,{encoded}" type="{mime}">'
-            "</video>"
+            f'<video autoplay loop muted playsinline id="bg-video" src="{src}"></video>'
+            '<div id="bg-overlay"></div>'
         )
     else:
         html = (
             "<style>"
-            '[data-testid="stAppViewContainer"], .stApp {'
-            " background-image: linear-gradient(rgba(8, 13, 28, 0.72),"
-            " rgba(8, 13, 28, 0.82)),"
-            f' url("data:{mime};base64,{encoded}") !important;'
+            '[data-testid="stApp"], [data-testid="stAppViewContainer"], .stApp {'
+            " background-image: linear-gradient(rgba(8, 13, 28, 0.55),"
+            " rgba(8, 13, 28, 0.65)),"
+            f' url("{src}") !important;'
             " background-size: cover !important;"
             " background-position: center !important;"
             " background-attachment: fixed !important; }"

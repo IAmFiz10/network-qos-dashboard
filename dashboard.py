@@ -1,6 +1,6 @@
 import base64
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import os
 import shutil
 import statistics
@@ -10,6 +10,14 @@ import time
 import urllib.request
 import pandas as pd
 import streamlit as st
+
+# Timezone: Streamlit Cloud servers run in UTC, so always use Malaysia time
+try:
+    from zoneinfo import ZoneInfo
+
+    LOCAL_TZ = ZoneInfo("Asia/Kuala_Lumpur")
+except Exception:  # zoneinfo/tzdata unavailable (e.g. Windows without tzdata)
+    LOCAL_TZ = timezone(timedelta(hours=8))
 
 # 1. Page Configuration & Official FYP Title
 st.set_page_config(
@@ -226,7 +234,7 @@ if IS_LOCAL:
                 else:
                     cond = "Low"
 
-                now = datetime.now()
+                now = datetime.now(LOCAL_TZ)
                 new_row = {
                     "date": now.strftime("%Y-%m-%d"),
                     "time": now.strftime("%H:%M"),
@@ -571,7 +579,7 @@ with tab5:
 
                 st.session_state["live_capture_logs"].append({
                     "Capture #": len(st.session_state["live_capture_logs"]) + 1,
-                    "Time": datetime.now().strftime("%H:%M:%S"),
+                    "Time": datetime.now(LOCAL_TZ).strftime("%H:%M:%S"),
                     "Throughput (Mbps)": thr_mbps,
                     "Latency (ms)": lat_ms,
                     "Jitter (ms)": jit_ms,

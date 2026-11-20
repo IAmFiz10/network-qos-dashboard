@@ -151,108 +151,19 @@ st.sidebar.markdown(
     unsafe_allow_html=True,
 )
 
-if IS_LOCAL:
-  sec("Live campus Wi-Fi test")
-  live_loc = st.sidebar.selectbox("Current location", LOCATIONS, key="live_loc")
-  live_proto = st.sidebar.selectbox("Log as protocol", ["TCP", "UDP"], key="live_proto")
-
-  if st.sidebar.button("Test current Wi-Fi", type="primary"):
-    ok = False
-    with st.spinner("Testing current campus Wi-Fi (~15 seconds)..."):
-      try:
-        import speedtest
-
-        st_net = speedtest.Speedtest(secure=True)
-        st_net.get_best_server()
-        dl_mbps = round(st_net.download() / 1e6, 3)
-        ping_ms = round(st_net.results.ping, 3)
-        cond = "High" if dl_mbps < 5.0 else "Medium" if dl_mbps < 8.5 else "Low"
-
-        now = datetime.now()
-        new_row = {
-            "date": now.strftime("%Y-%m-%d"),
-            "time": now.strftime("%H:%M"),
-            "location": live_loc,
-            "scheduled_condition": "Live_Test",
-            "detected_condition": cond,
-            "protocol": live_proto,
-            "run": "Live",
-            "throughput_mbps": dl_mbps,
-            "latency_ms": ping_ms,
-            "jitter_ms": 0.0,
-            "packet_loss_pct": 0.0,
-            "retransmissions": 0,
-            "packets": 0,
-            "duration_s": 15.0,
-            "file": "Live_WiFi_Test",
-            "note": "Real-time campus Wi-Fi test",
-        }
-        file_exists = os.path.exists("results.csv")
-        with open("results.csv", "a", newline="", encoding="utf-8") as f:
-          writer = csv.DictWriter(f, fieldnames=list(new_row.keys()))
-          if not file_exists:
-            writer.writeheader()
-          writer.writerow(new_row)
-        if os.path.exists("stats_plots.py"):
-          run_stats()
-        ok = True
-      except Exception as e:
-        st.sidebar.error(f"Wi-Fi test failed: {e}")
-    if ok:
-      st.rerun()  # outside try so it is never swallowed
-
-  st.sidebar.divider()
-
-  sec("Process new PCAP capture")
-  uploaded_pcap = st.sidebar.file_uploader("Upload .pcap / .pcapng", type=["pcap", "pcapng"])
-  protocol = st.sidebar.selectbox("Protocol", ["tcp", "udp"])
-  location = st.sidebar.selectbox("Campus location", LOCATIONS)
-  scheduled = st.sidebar.selectbox("Scheduled condition", ["Low", "Medium", "High", "Unknown"])
-  run_num = st.sidebar.number_input("Run number", min_value=1, max_value=20, value=1)
-
-  with st.sidebar.expander("Manual iPerf3 overrides"):
-    use_manual = st.checkbox("Override with manual iPerf3 values")
-    manual_jitter = st.number_input("Jitter (ms)", min_value=0.0, value=0.0)
-    manual_loss = st.number_input("Packet loss (%)", min_value=0.0, max_value=100.0, value=0.0)
-    manual_latency = st.number_input("Latency (ms)", min_value=0.0, value=0.0)
-    note = st.text_input("Note (optional)", "")
-
-  if st.sidebar.button("Extract metrics & append to CSV"):
-    if uploaded_pcap is None:
-      st.sidebar.error("Upload a .pcap file first.")
-    elif not os.path.exists("pcap_metrics.py"):
-      st.sidebar.error("'pcap_metrics.py' not found in folder.")
-    else:
-      pcap_filename = uploaded_pcap.name
-      with open(pcap_filename, "wb") as f:
-        f.write(uploaded_pcap.getbuffer())
-      cmd = [
-          sys.executable, "pcap_metrics.py", pcap_filename,
-          "--protocol", protocol, "--location", location,
-          "--scheduled", scheduled, "--run", str(run_num), "--out", "results.csv",
-      ]
-      if note:
-        cmd += ["--note", note]
-      if use_manual:
-        cmd += ["--jitter", str(manual_jitter), "--loss", str(manual_loss),
-                "--latency-ms", str(manual_latency)]
-      with st.spinner("Running tshark & extracting packet metrics..."):
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 0:
-          st.sidebar.success("Metrics saved to results.csv")
-          with st.sidebar.expander("Extraction log"):
-            st.text(res.stdout)
-        else:
-          st.sidebar.error(f"Error:\n{res.stderr}")
-
-  st.sidebar.divider()
-
 sec("Update statistical graphs")
 uploaded_csv = st.sidebar.file_uploader("Upload updated results.csv", type=["csv"])
 if uploaded_csv is not None:
-  with open("results.csv", "wb") as f:
-    f.write(uploaded_csv.getbuffer())
-  st.sidebar.success("results.csv updated")
+  file_key = f"{uploaded_csv.name}-{uploaded_csv.size}"
+  if st.session_state.get("last_csv") != file_key:  # process each new upload once
+    with open("results.csv", "wb") as f:
+      f.write(uploaded_csv.getbuffer())
+    if os.path.exists("stats_plots.py"):
+      with st.spinner("Updating charts & t-tests..."):
+        run_stats()
+    st.session_state["last_csv"] = file_key
+    st.rerun()
+  st.sidebar.success("results.csv updated. Charts & t-tests refreshed.")
 
 if st.sidebar.button("Generate all charts & t-tests"):
   if not os.path.exists("results.csv"):

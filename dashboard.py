@@ -122,6 +122,21 @@ COLORS = {"FSKM": "#a78bfa", "Collage": "#34d399", "Library": "#38bdf8", "Cafete
 LOCATIONS = ["FSKM", "Collage", "Library", "Cafeteria"]
 
 
+def fetch(url, timeout):
+  """GET with a browser User-Agent (many servers return 403 for urllib's default)."""
+  req = urllib.request.Request(
+      url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
+  )
+  return urllib.request.urlopen(req, timeout=timeout).read()
+
+
+DOWNLOAD_URLS = [
+    "https://speed.cloudflare.com/__down?bytes=10000000",
+    "https://proof.ovh.net/files/10Mb.dat",
+    "http://speedtest.tele2.net/10MB.zip",
+]
+
+
 def run_stats():
   return subprocess.run(
       [sys.executable, "stats_plots.py", "results.csv"],
@@ -399,7 +414,7 @@ with tab5:
         for _ in range(total_probes):
           t0 = time.perf_counter()
           try:
-            urllib.request.urlopen(probe_url, timeout=2.0).read()
+            fetch(probe_url, 2.0)
             rtts.append((time.perf_counter() - t0) * 1000.0)
           except Exception:
             lost += 1
@@ -411,12 +426,19 @@ with tab5:
         else:
           jit_ms = 0.0
 
-        dl_start = time.perf_counter()
-        dl_data = urllib.request.urlopen(
-            "https://speed.cloudflare.com/__down?bytes=10000000", timeout=10.0
-        ).read()
-        dl_dur = time.perf_counter() - dl_start
-        thr_mbps = round(len(dl_data) * 8 / (dl_dur * 1e6), 2) if dl_dur > 0 else 0.0
+        thr_mbps, last_err = 0.0, None
+        for dl_url in DOWNLOAD_URLS:  # try each server until one works
+          try:
+            dl_start = time.perf_counter()
+            dl_data = fetch(dl_url, 10.0)
+            dl_dur = time.perf_counter() - dl_start
+            thr_mbps = round(len(dl_data) * 8 / (dl_dur * 1e6), 2) if dl_dur > 0 else 0.0
+            last_err = None
+            break
+          except Exception as e:
+            last_err = e
+        if last_err is not None:
+          raise RuntimeError(f"all download servers failed ({last_err})")
 
         if thr_mbps < 5.0 or loss_pct > 5.0:
           status_label = "High"

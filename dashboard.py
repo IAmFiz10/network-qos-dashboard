@@ -111,6 +111,10 @@ h2, h3 { color:#fff; letter-spacing:-.01em; }
 """
 st.markdown(CSS, unsafe_allow_html=True)
 
+# Streamlit renamed use_container_width -> width="stretch" (old one removed in newer versions)
+_v = tuple(int(x) for x in st.__version__.split(".")[:2] if x.isdigit())
+FULL = {"width": "stretch"} if _v >= (1, 50) else {"use_container_width": True}
+
 # Local = tshark available (Wireshark installed). Cloud deployments hide capture tools.
 IS_LOCAL = shutil.which("tshark") is not None
 
@@ -386,7 +390,7 @@ with tab1:
   st.subheader("Campus network congestion timeline")
   timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
   if os.path.exists(timeline_path):
-    st.image(timeline_path, use_container_width=True)
+    st.image(timeline_path, **FULL)
   else:
     st.info("No timeline chart yet. Click 'Generate all charts & t-tests' in the sidebar.")
 
@@ -407,7 +411,7 @@ with tab2:
       found = True
       with cols[idx % 2]:
         st.markdown(f"**{title}**")
-        st.image(img_path, use_container_width=True)
+        st.image(img_path, **FULL)
   if not found:
     st.info("No comparison charts generated yet.")
 
@@ -416,13 +420,13 @@ with tab3:
   with col1:
     st.subheader("Descriptive summary (mean, std, 95% CI)")
     if os.path.exists("summary.csv"):
-      st.dataframe(pd.read_csv("summary.csv"), use_container_width=True)
+      st.dataframe(pd.read_csv("summary.csv"), **FULL)
     else:
       st.warning("'summary.csv' not generated yet.")
   with col2:
     st.subheader("Welch's t-test results (TCP vs UDP)")
     if os.path.exists("ttest.csv"):
-      st.dataframe(pd.read_csv("ttest.csv"), use_container_width=True)
+      st.dataframe(pd.read_csv("ttest.csv"), **FULL)
     else:
       st.warning("'ttest.csv' not generated yet.")
 
@@ -446,7 +450,7 @@ with tab4:
         df_view = df_view[df_view[cc].astype(str).str.title() == level]
         file_name = f"results_{level}.csv"
         break
-    st.dataframe(df_view, use_container_width=True)
+    st.dataframe(df_view, **FULL)
     st.download_button(
         label=f"Download {file_name}",
         data=df_view.to_csv(index=False).encode("utf-8"),
@@ -467,9 +471,9 @@ with tab5:
 
   b1, b2, _ = st.columns([1.5, 1.5, 4])
   with b1:
-    start_live = st.button("Start live capture", type="primary", use_container_width=True)
+    start_live = st.button("Start live capture", type="primary", **FULL)
   with b2:
-    reset_live = st.button("Reset live capture", use_container_width=True)
+    reset_live = st.button("Reset live capture", **FULL)
 
   if reset_live:
     st.session_state["live_capture_logs"] = []
@@ -547,6 +551,6 @@ with tab5:
         st.caption("Latency & jitter (ms)")
         st.line_chart(df_live.set_index("Capture #")[["Latency (ms)", "Jitter (ms)"]])
     st.subheader("Session log (temporary)")
-    st.dataframe(df_live, use_container_width=True)
+    st.dataframe(df_live, **FULL)
   else:
     st.info("Click 'Start live capture' to test your current network.")

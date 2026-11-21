@@ -76,6 +76,12 @@ html, body, [class*="css"], .stApp { font-family:'Inter',sans-serif !important; 
 .kpi .foot { border-top:1px solid var(--line); padding-top:12px; font-size:13px; color:var(--muted); }
 .kpi .foot code, .panel code { font:500 11px 'JetBrains Mono',monospace; color:var(--text); background:none; padding:0 4px; }
 
+.kpi h4 { margin:0 0 4px; font-size:15px; color:#fff; }
+.kpi ul { margin:10px 0 0; padding-left:18px; color:#9aa6bd; font-size:13px; line-height:1.7; }
+.kpi .tag { font:500 10px 'JetBrains Mono',monospace; letter-spacing:.15em; color:var(--blue); text-transform:uppercase; }
+.steps { counter-reset:s; list-style:none; padding:0; margin:0; }
+.steps li { counter-increment:s; display:flex; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); color:#c3cbdc; font-size:14px; }
+.steps li::before { content:counter(s); flex:none; width:24px; height:24px; border-radius:50%; background:rgba(79,156,255,.16); color:var(--blue); font-weight:600; font-size:12px; display:flex; align-items:center; justify-content:center; }
 /* Panels */
 .panel { margin-bottom:20px; padding:22px 24px; }
 .panel .head { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid var(--line); padding-bottom:14px; margin-bottom:20px; }
@@ -304,13 +310,172 @@ if n_runs and "location" in df_main.columns:
 # ==============================================================================
 # TABS
 # ==============================================================================
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
+tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    "Architecture & data collection",
     "Congestion timeline",
     "TCP vs UDP comparisons",
     "Statistical t-test & summary",
     "Master & split datasets",
     "Live network capture",
 ])
+
+
+# ------------------------------------------------------------------------------
+# Data collection schedule (Table 1 of the report)
+# ------------------------------------------------------------------------------
+SCHEDULE = [
+    ("8:00 AM - 8:50 AM", "FSKM", "High", "TCP", "TCP_FSKM_High_Run1 - 5"),
+    ("8:50 AM - 9:40 AM", "FSKM", "High", "UDP", "UDP_FSKM_High_Run1 - 5"),
+    ("9:50 AM - 10:40 AM", "Library", "High", "TCP", "TCP_Library_High_Run1 - 5"),
+    ("10:40 AM - 11:30 AM", "Library", "High", "UDP", "UDP_Library_High_Run1 - 5"),
+    ("11:40 AM - 12:30 PM", "Cafeteria", "High", "TCP", "TCP_Cafeteria_High_Run1 - 5"),
+    ("12:30 PM - 1:20 PM", "Cafeteria", "Medium", "UDP", "UDP_Cafeteria_Med_Run1 - 5"),
+    ("1:20 PM - 2:10 PM", "Collage", "Medium", "TCP", "TCP_Collage_Med_Run1 - 5"),
+    ("2:10 PM - 3:00 PM", "Collage", "High", "UDP", "UDP_Collage_High_Run1 - 5"),
+    ("3:10 PM - 4:00 PM", "FSKM", "High", "TCP", "TCP_FSKM_High2_Run1 - 5"),
+    ("4:00 PM - 4:50 PM", "FSKM", "High", "UDP", "UDP_FSKM_High2_Run1 - 5"),
+    ("5:00 PM - 5:50 PM", "Library", "Low", "TCP", "TCP_Library_Low_Run1 - 5"),
+    ("5:50 PM - 6:40 PM", "Library", "Low", "UDP", "UDP_Library_Low_Run1 - 5"),
+    ("5:00 PM - 5:50 PM", "Cafeteria", "Low", "TCP", "TCP_Cafeteria_Low_Run1 - 5"),
+    ("5:50 PM - 6:40 PM", "Cafeteria", "Low", "UDP", "UDP_Cafeteria_Low_Run1 - 5"),
+    ("5:00 PM - 5:50 PM", "Collage", "Low", "TCP", "TCP_Collage_Low_Run1 - 5"),
+    ("5:50 PM - 6:40 PM", "Collage", "Low", "UDP", "UDP_Collage_Low_Run1 - 5"),
+]
+
+
+def schedule_df():
+  """Schedule table; Detected condition & runs logged are filled from results.csv by file name."""
+  rows = []
+  res = pd.read_csv("results.csv") if os.path.exists("results.csv") else None
+  ccol = None
+  if res is not None:
+    ccol = "detected_condition" if "detected_condition" in res.columns else "condition"
+  for window, loc, sched, proto, naming in SCHEDULE:
+    prefix = (naming.split("_Run")[0] + "_Run").lower()
+    detected, logged = "(Auto-Detect)", "-"
+    if res is not None and "file" in res.columns and ccol in res.columns:
+      m = res[res["file"].astype(str).str.lower().str.contains(prefix, regex=False)]
+      if len(m):
+        detected = str(m[ccol].astype(str).str.title().mode().iloc[0])
+        logged = f"{len(m)}/5"
+      else:
+        logged = "0/5"
+    rows.append({
+        "Time Window": window, "Location": loc, "Scheduled": sched,
+        "Detected": detected, "Protocol": proto, "Task": "5 Runs",
+        "Runs Logged": logged, "File Naming (Example)": naming,
+    })
+  return pd.DataFrame(rows)
+
+
+def default_fyp_folder():
+  home = os.path.expanduser("~")
+  for p in (
+      os.path.join(home, "Desktop", "FYP"),
+      os.path.join(home, "OneDrive", "Desktop", "FYP"),
+      os.path.dirname(os.path.abspath(__file__)),
+  ):
+    if os.path.isdir(p):
+      return p
+  return os.getcwd()
+
+
+def find_wireshark():
+  exe = shutil.which("wireshark")
+  if exe:
+    return exe
+  for p in (
+      r"C:\Program Files\Wireshark\Wireshark.exe",
+      r"C:\Program Files (x86)\Wireshark\Wireshark.exe",
+  ):
+    if os.path.exists(p):
+      return p
+  return None
+
+
+with tab0:
+  st.subheader("System architecture")
+  st.caption("Figure 1: UiTM student Wi-Fi performance testbed and data processing pipeline")
+  arch_img = "architecture.png"
+  if os.path.exists(arch_img):
+    _, mid, _ = st.columns([1, 3, 1])
+    with mid:
+      st.image(arch_img, **FULL)
+  else:
+    st.info("Put 'architecture.png' in the same folder as dashboard.py to show the diagram.")
+
+  st.markdown(
+      '<div class="kpis">'
+      '<div class="kpi"><div class="tag">Network</div><h4>UiTM student Wi-Fi</h4><ul>'
+      "<li>Access point and campus router</li><li>Both nodes connect over Wi-Fi</li>"
+      "<li>Laptop on 802.11ac</li></ul></div>"
+      '<div class="kpi"><div class="tag">Client node</div><h4>Windows 11 laptop</h4><ul>'
+      "<li>Wireshark captures traffic</li><li>iPerf3 CLI generates TCP/UDP load</li>"
+      "<li>Python runs analysis</li><li>Output: .pcapng files</li></ul></div>"
+      '<div class="kpi"><div class="tag">Server node</div><h4>Android phone</h4><ul>'
+      "<li>iPerf3 app as server</li><li>TCP/UDP receiver</li>"
+      "<li>Reports jitter and loss</li><li>Output: screen data</li></ul></div>"
+      '<div class="kpi"><div class="tag">Outputs</div><h4>Data processing</h4><ul>'
+      "<li>results.csv: final metrics table</li><li>summary.csv &amp; ttest.csv</li>"
+      "<li>Statistical charts (plots)</li></ul></div>"
+      "</div>",
+      unsafe_allow_html=True,
+  )
+
+  st.markdown(
+      '<div class="panel"><div class="head"><div><div class="eyebrow">Pipeline</div>'
+      "<h3>How a test becomes a chart</h3></div></div>"
+      '<ol class="steps">'
+      "<li>Run iPerf3 on the laptop against the Android server while Wireshark records a .pcapng.</li>"
+      "<li>Read jitter and packet loss from the iPerf3 app screen and keep them as manual input.</li>"
+      "<li><code>pcap_metrics.py</code> combines the capture and the manual input into one row of metrics.</li>"
+      "<li>The row is appended to <code>results.csv</code>.</li>"
+      "<li><code>stats_plots.py</code> builds the summary, Welch's t-test and the charts shown in this dashboard.</li>"
+      "</ol></div>",
+      unsafe_allow_html=True,
+  )
+
+  st.subheader("Data collection schedule")
+  st.caption(
+      "Table 1: Time window, location, network condition, protocol and file naming for each"
+      " test session. 'Detected' and 'Runs Logged' are filled from results.csv when its"
+      " 'file' column matches the naming pattern."
+  )
+  st.dataframe(schedule_df(), hide_index=True, **FULL)
+
+  st.subheader("Quick launch")
+  if os.name != "nt":
+    st.info("Quick launch works only when the dashboard runs on your Windows laptop, not on Streamlit Cloud.")
+  else:
+    fyp_dir = st.text_input("FYP folder", value=default_fyp_folder(), key="fyp_dir")
+    q1, q2, q3, _ = st.columns([1.4, 1.6, 1.4, 3])
+    open_ws = q1.button("Open Wireshark", type="primary", **FULL)
+    open_cmd = q2.button("Open CMD in FYP folder", **FULL)
+    open_both = q3.button("Open both", **FULL)
+
+    if open_ws or open_cmd or open_both:
+      if not os.path.isdir(fyp_dir):
+        st.error(f"Folder not found: {fyp_dir}")
+      else:
+        if open_cmd or open_both:
+          try:
+            subprocess.Popen(
+                ["cmd.exe", "/k"], cwd=fyp_dir,
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+            )
+            st.success(f"Command Prompt opened in {fyp_dir}")
+          except Exception as e:
+            st.error(f"Could not open CMD: {e}")
+        if open_ws or open_both:
+          ws_exe = find_wireshark()
+          if ws_exe is None:
+            st.error("Wireshark not found. Install it or add it to PATH.")
+          else:
+            try:
+              subprocess.Popen([ws_exe], cwd=fyp_dir)
+              st.success("Wireshark is starting...")
+            except Exception as e:
+              st.error(f"Could not open Wireshark: {e}")
 
 with tab1:
   st.subheader("Campus network congestion timeline")

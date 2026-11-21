@@ -1,3 +1,4 @@
+import base64
 import csv
 from datetime import datetime
 import os
@@ -116,6 +117,41 @@ h2, h3 { color:#fff; letter-spacing:-.01em; }
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
+
+# ------------------------------------------------------------------------------
+# CUSTOM BACKGROUND: put your image next to this file as background.png
+# (or background.jpg / background.jpeg / background.webp).
+# BG_DARKNESS: 0 = image as-is, 1 = fully dark. Light images need ~0.5, dark images ~0.8.
+# ------------------------------------------------------------------------------
+BG_DARKNESS = 0.55
+
+
+def apply_background():
+  here = os.path.dirname(os.path.abspath(__file__))
+  for name in ("background.png", "background.jpg", "background.jpeg", "background.webp"):
+    path = os.path.join(here, name)
+    if os.path.exists(path):
+      ext = name.rsplit(".", 1)[1]
+      mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+      with open(path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode()
+      st.markdown(
+          "<style>[data-testid='stAppViewContainer'], .stApp {"
+          f"background: linear-gradient(rgba(10,15,31,{BG_DARKNESS}), rgba(10,15,31,{BG_DARKNESS})),"
+          f" url('data:image/{mime};base64,{b64}') center / cover fixed no-repeat !important;"
+          "}"
+          # frosted dark glass so cards and text stay readable over a bright image
+          ".kpi, .panel, [data-testid='stMetric']{background:rgba(15,23,42,.66) !important;"
+          "backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);}"
+          ".topbar, .hero, .eyebrow{text-shadow:0 1px 10px rgba(0,0,0,.45);}"
+          ".stTabs [data-baseweb='tab-list']{background:rgba(15,23,42,.45);border-radius:10px;padding:0 6px;}"
+          "</style>",
+          unsafe_allow_html=True,
+      )
+      return
+
+
+apply_background()
 
 # Streamlit renamed use_container_width -> width="stretch" (old one removed in newer versions)
 _v = tuple(int(x) for x in st.__version__.split(".")[:2] if x.isdigit())

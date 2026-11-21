@@ -287,7 +287,8 @@ def is_admin():
   return False
 
 
-if is_admin():
+ADMIN = is_admin()
+if ADMIN:
   sec("Update statistical graphs")
   uploaded_csv = st.sidebar.file_uploader("Upload updated results.csv", type=["csv"])
   if uploaded_csv is not None:
@@ -560,39 +561,68 @@ with tab0:
   )
   st.dataframe(schedule_df(), hide_index=True, **FULL)
 
-  st.subheader("Quick launch")
-  if os.name != "nt":
-    st.info("Quick launch works only when the dashboard runs on your Windows laptop, not on Streamlit Cloud.")
-  else:
-    fyp_dir = st.text_input("FYP folder", value=default_fyp_folder(), key="fyp_dir")
-    q1, q2, q3, _ = st.columns([1.4, 1.6, 1.4, 3])
-    open_ws = q1.button("Open Wireshark", type="primary", **FULL)
-    open_cmd = q2.button("Open CMD in FYP folder", **FULL)
-    open_both = q3.button("Open both", **FULL)
+  if ADMIN:  # admin only; visitors do not see this section
+    st.subheader("Quick launch")
+    if os.name == "nt":
+      # Dashboard is running on your own Windows laptop: open the tools directly.
+      fyp_dir = st.text_input("FYP folder", value=default_fyp_folder(), key="fyp_dir")
+      q1, q2, q3, _ = st.columns([1.4, 1.6, 1.4, 3])
+      open_ws = q1.button("Open Wireshark", type="primary", **FULL)
+      open_cmd = q2.button("Open CMD in FYP folder", **FULL)
+      open_both = q3.button("Open both", **FULL)
 
-    if open_ws or open_cmd or open_both:
-      if not os.path.isdir(fyp_dir):
-        st.error(f"Folder not found: {fyp_dir}")
-      else:
-        if open_cmd or open_both:
-          try:
-            subprocess.Popen(
-                ["cmd.exe", "/k"], cwd=fyp_dir,
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-            )
-            st.success(f"Command Prompt opened in {fyp_dir}")
-          except Exception as e:
-            st.error(f"Could not open CMD: {e}")
-        if open_ws or open_both:
-          ws_exe = find_wireshark()
-          if ws_exe is None:
-            st.error("Wireshark not found. Install it or add it to PATH.")
-          else:
+      if open_ws or open_cmd or open_both:
+        if not os.path.isdir(fyp_dir):
+          st.error(f"Folder not found: {fyp_dir}")
+        else:
+          if open_cmd or open_both:
             try:
-              subprocess.Popen([ws_exe], cwd=fyp_dir)
-              st.success("Wireshark is starting...")
+              subprocess.Popen(
+                  ["cmd.exe", "/k"], cwd=fyp_dir,
+                  creationflags=subprocess.CREATE_NEW_CONSOLE,
+              )
+              st.success(f"Command Prompt opened in {fyp_dir}")
             except Exception as e:
-              st.error(f"Could not open Wireshark: {e}")
+              st.error(f"Could not open CMD: {e}")
+          if open_ws or open_both:
+            ws_exe = find_wireshark()
+            if ws_exe is None:
+              st.error("Wireshark not found. Install it or add it to PATH.")
+            else:
+              try:
+                subprocess.Popen([ws_exe], cwd=fyp_dir)
+                st.success("Wireshark is starting...")
+              except Exception as e:
+                st.error(f"Could not open Wireshark: {e}")
+    else:
+      # Streamlit Cloud runs on a remote server, so it cannot open programs on your PC.
+      # Instead, give a tiny launcher that you run on your own laptop.
+      st.info(
+          "This app is running on Streamlit Cloud (a remote server), which cannot open"
+          " programs on your laptop. Download the launcher below, then double-click it on"
+          " your Windows laptop to open Wireshark and Command Prompt in your FYP folder."
+      )
+      fyp_path = st.text_input(
+          "FYP folder on your laptop", value=r"%USERPROFILE%\Desktop\FYP", key="fyp_path_cloud"
+      )
+      bat = "\r\n".join([
+          "@echo off",
+          f'set "FYP={fyp_path}"',
+          'start "FYP" /d "%FYP%" cmd /k',
+          'if exist "C:\\Program Files\\Wireshark\\Wireshark.exe" (',
+          '  start "" "C:\\Program Files\\Wireshark\\Wireshark.exe"',
+          ') else if exist "C:\\Program Files (x86)\\Wireshark\\Wireshark.exe" (',
+          '  start "" "C:\\Program Files (x86)\\Wireshark\\Wireshark.exe"',
+          ") else (",
+          '  start "" wireshark',
+          ")",
+      ])
+      st.download_button(
+          "Download launcher (open_fyp_tools.bat)",
+          data=bat.encode("utf-8"),
+          file_name="open_fyp_tools.bat",
+          mime="application/octet-stream",
+      )
 
 with tab1:
   st.subheader("Campus network congestion timeline")

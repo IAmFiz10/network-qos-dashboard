@@ -114,6 +114,24 @@ html, body, [class*="css"], .stApp { font-family:'Inter',sans-serif !important; 
 h2, h3 { color:#fff; letter-spacing:-.01em; }
 
 @media (max-width:1000px){ .kpis,.locs{grid-template-columns:repeat(2,1fr);} .rings{grid-template-columns:1fr;} }
+/* ---- Phone layout ---- */
+@media (max-width:640px){
+  .block-container { padding:3.2rem .8rem 3rem !important; }
+  .topbar { flex-wrap:wrap; gap:8px; font-size:13px; margin-bottom:16px; }
+  .hero h1 { font-size:26px; }
+  .hero p { font-size:13.5px; }
+  .kpis { grid-template-columns:1fr; gap:12px; }
+  .kpi, .panel { padding:16px; }
+  .kpi .val { font-size:36px; margin:10px 0; }
+  .locs { grid-template-columns:repeat(2,1fr); gap:18px; }
+  .loc .v { font-size:22px; }
+  .rings { gap:18px; }
+  .panel .head h3 { font-size:15px; }
+  .steps li { font-size:13px; }
+  .stTabs [data-baseweb="tab"] { font-size:13px; padding:8px 10px; }
+  h2, h3 { font-size:1.25rem !important; }
+  [data-testid="stMetric"] { padding:12px 14px; }
+}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -182,6 +200,8 @@ def apply_background():
           "[data-testid='stCaptionContainer'], [data-testid='stCaptionContainer'] *{"
           "color:#ffffff !important;opacity:1 !important;text-shadow:0 1px 8px rgba(0,0,0,.6);}"
           ".stTabs [data-baseweb='tab-list']{background:rgba(15,23,42,.45);border-radius:10px;padding:0 6px;}"
+          "@media (max-width:768px){[data-testid='stAppViewContainer'], .stApp{"
+          "background-attachment:scroll !important;background-position:center top !important;}}"
           "</style>",
           unsafe_allow_html=True,
       )

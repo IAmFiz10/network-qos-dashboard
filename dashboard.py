@@ -265,32 +265,56 @@ st.sidebar.markdown(
     unsafe_allow_html=True,
 )
 
-sec("Update statistical graphs")
-uploaded_csv = st.sidebar.file_uploader("Upload updated results.csv", type=["csv"])
-if uploaded_csv is not None:
-  file_key = f"{uploaded_csv.name}-{uploaded_csv.size}"
-  if st.session_state.get("last_csv") != file_key:  # process each new upload once
-    with open("results.csv", "wb") as f:
-      f.write(uploaded_csv.getbuffer())
-    if os.path.exists("stats_plots.py"):
-      with st.spinner("Updating charts & t-tests..."):
-        run_stats()
-    st.session_state["last_csv"] = file_key
-    st.rerun()
-  st.sidebar.success("results.csv updated. Charts & t-tests refreshed.")
+def is_admin():
+  """Only the owner can change data. Set ADMIN_PASSWORD in Streamlit Secrets when deployed.
+  Without a password: open on your own Windows laptop, locked everywhere else (e.g. Cloud)."""
+  try:
+    pw = st.secrets.get("ADMIN_PASSWORD")
+  except Exception:
+    pw = None
+  if not pw:
+    return os.name == "nt"
+  if st.session_state.get("admin_ok"):
+    return True
+  with st.sidebar.expander("Admin login"):
+    typed = st.text_input("Password", type="password", key="admin_pw")
+    if st.button("Login", key="admin_login"):
+      if typed == pw:
+        st.session_state["admin_ok"] = True
+        st.rerun()
+      else:
+        st.error("Wrong password.")
+  return False
 
-if st.sidebar.button("Generate all charts & t-tests"):
-  if not os.path.exists("results.csv"):
-    st.sidebar.error("'results.csv' not found. Extract or upload a CSV first.")
-  elif not os.path.exists("stats_plots.py"):
-    st.sidebar.error("'stats_plots.py' not found in folder.")
-  else:
-    with st.spinner("Running statistical analysis..."):
-      res_plot = run_stats()
-    if res_plot.returncode == 0:
+
+if is_admin():
+  sec("Update statistical graphs")
+  uploaded_csv = st.sidebar.file_uploader("Upload updated results.csv", type=["csv"])
+  if uploaded_csv is not None:
+    file_key = f"{uploaded_csv.name}-{uploaded_csv.size}"
+    if st.session_state.get("last_csv") != file_key:  # process each new upload once
+      with open("results.csv", "wb") as f:
+        f.write(uploaded_csv.getbuffer())
+      if os.path.exists("stats_plots.py"):
+        with st.spinner("Updating charts & t-tests..."):
+          run_stats()
+      st.session_state["last_csv"] = file_key
       st.rerun()
+    st.sidebar.success("results.csv updated. Charts & t-tests refreshed.")
+
+  if st.sidebar.button("Generate all charts & t-tests"):
+    if not os.path.exists("results.csv"):
+      st.sidebar.error("'results.csv' not found. Extract or upload a CSV first.")
+    elif not os.path.exists("stats_plots.py"):
+      st.sidebar.error("'stats_plots.py' not found in folder.")
     else:
-      st.sidebar.error(f"Plot error:\n{res_plot.stderr}")
+      with st.spinner("Running statistical analysis..."):
+        res_plot = run_stats()
+      if res_plot.returncode == 0:
+        st.rerun()
+      else:
+        st.sidebar.error(f"Plot error:\n{res_plot.stderr}")
+
 
 # ==============================================================================
 # TOPBAR + HERO

@@ -174,6 +174,13 @@ def apply_background():
           ".chip, .panel .head a{color:#ffffff !important;background:rgba(15,23,42,.55);}"
           ".loc .v small, .kpi .val small, .ringwrap small{color:#e3e8f4 !important;}"
           ".stApp [data-testid='stImageCaption']{color:#ffffff !important;}"
+          # catch-all: every remaining dim text (captions, helper text, list items...) -> white.
+          # :where() has zero specificity, so the special colours above (blue, green, pills) still win.
+          ":where([data-testid='stAppViewContainer'] :is(p,span,li,small,label,em,strong,summary,figcaption,"
+          "[data-testid='stCaptionContainer'],[data-testid='stCaptionContainer'] *):not(.pill,.tag,.dot))"
+          "{color:#ffffff !important;opacity:1 !important;}"
+          "[data-testid='stCaptionContainer'], [data-testid='stCaptionContainer'] *{"
+          "color:#ffffff !important;opacity:1 !important;text-shadow:0 1px 8px rgba(0,0,0,.6);}"
           ".stTabs [data-baseweb='tab-list']{background:rgba(15,23,42,.45);border-radius:10px;padding:0 6px;}"
           "</style>",
           unsafe_allow_html=True,

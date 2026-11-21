@@ -167,7 +167,7 @@ if (
 # SIDEBAR
 # ==============================================================================
 st.sidebar.markdown(
-    '<div class="brand"><div class="logo">N</div><div><b>NetLab</b>'
+    '<div class="brand"><div class="logo">N</div><div><b>Muhammad Hafiz</b>'
     "<span>TCP / UDP study · FYP</span></div></div>",
     unsafe_allow_html=True,
 )

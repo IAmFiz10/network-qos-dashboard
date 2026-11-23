@@ -143,7 +143,6 @@ st.markdown(CSS, unsafe_allow_html=True)
 # ------------------------------------------------------------------------------
 BG_DARKNESS = 0.55
 
-
 def apply_background():
   here = os.path.dirname(os.path.abspath(__file__))
   for name in ("background.png", "background.jpg", "background.jpeg", "background.webp"):
@@ -207,7 +206,6 @@ def apply_background():
       )
       return
 
-
 apply_background()
 
 # Streamlit renamed use_container_width -> width="stretch" (old one removed in newer versions)
@@ -220,7 +218,6 @@ IS_LOCAL = shutil.which("tshark") is not None
 COLORS = {"FSKM": "#a78bfa", "Collage": "#34d399", "Library": "#38bdf8", "Cafeteria": "#9aa3b5"}
 LOCATIONS = ["FSKM", "Collage", "Library", "Cafeteria"]
 
-
 def fetch(url, timeout):
   """GET with a browser User-Agent (many servers return 403 for urllib's default)."""
   req = urllib.request.Request(
@@ -228,13 +225,11 @@ def fetch(url, timeout):
   )
   return urllib.request.urlopen(req, timeout=timeout).read()
 
-
 DOWNLOAD_URLS = [
     "https://speed.cloudflare.com/__down?bytes=10000000",
     "https://proof.ovh.net/files/10Mb.dat",
     "http://speedtest.tele2.net/10MB.zip",
 ]
-
 
 def run_stats():
   return subprocess.run(
@@ -243,10 +238,8 @@ def run_stats():
       text=True,
   )
 
-
 def sec(label):
   st.sidebar.markdown(f'<div class="sec">{label}</div>', unsafe_allow_html=True)
-
 
 # Auto-generate charts on first load
 if (
@@ -286,7 +279,6 @@ def is_admin():
         st.error("Wrong password.")
   return False
 
-
 ADMIN = is_admin()
 if ADMIN:
   sec("Update statistical graphs")
@@ -316,7 +308,6 @@ if ADMIN:
       else:
         st.sidebar.error(f"Plot error:\n{res_plot.stderr}")
 
-
 # ==============================================================================
 # TOPBAR + HERO
 # ==============================================================================
@@ -342,13 +333,11 @@ high_n = (
 )
 high_pct = round(100 * high_n / n_runs) if n_runs else 0
 
-
 def proto_mean(col, proto):
   if not n_runs or "protocol" not in df_main.columns:
     return 0.0
   s = df_main.loc[df_main["protocol"] == proto, col]
   return float(s.mean()) if len(s) else 0.0
-
 
 tcp_thr, udp_thr = proto_mean("throughput_mbps", "TCP"), proto_mean("throughput_mbps", "UDP")
 tcp_jit, udp_jit = proto_mean("jitter_ms", "TCP"), proto_mean("jitter_ms", "UDP")
@@ -366,7 +355,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-
 def kpi(icon, bg, label, pill, pill_cls, value, unit, foot):
   return (
       '<div class="kpi"><div class="top">'
@@ -375,7 +363,6 @@ def kpi(icon, bg, label, pill, pill_cls, value, unit, foot):
       f'<div class="val">{value}<small>{unit}</small></div>'
       f'<div class="foot">{foot}</div></div>'
   )
-
 
 st.markdown(
     '<div class="kpis">'
@@ -437,7 +424,6 @@ tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "Live network capture",
 ])
 
-
 # ------------------------------------------------------------------------------
 # Data collection schedule (Table 1 of the report)
 # ------------------------------------------------------------------------------
@@ -459,7 +445,6 @@ SCHEDULE = [
     ("5:00 PM - 5:50 PM", "Collage", "Low", "TCP", "TCP_Collage_Low_Run1 - 5"),
     ("5:50 PM - 6:40 PM", "Collage", "Low", "UDP", "UDP_Collage_Low_Run1 - 5"),
 ]
-
 
 def schedule_df():
   """Schedule table; Detected condition & runs logged are filled from results.csv by file name."""
@@ -485,7 +470,6 @@ def schedule_df():
     })
   return pd.DataFrame(rows)
 
-
 def default_fyp_folder():
   home = os.path.expanduser("~")
   for p in (
@@ -496,7 +480,6 @@ def default_fyp_folder():
     if os.path.isdir(p):
       return p
   return os.getcwd()
-
 
 def find_wireshark():
   exe = shutil.which("wireshark")
@@ -509,96 +492,6 @@ def find_wireshark():
     if os.path.exists(p):
       return p
   return None
-
-
-# ------------------------------------------------------------------------------
-# Live congestion timeline (drawn straight from results.csv, so it always matches the data)
-# ------------------------------------------------------------------------------
-COND_COLORS = {"Low": "#2ca02c", "Medium": "#ff7f0e", "High": "#d62728"}
-
-
-def parse_timestamps(date_s, time_s):
-  """Combine date + time columns; accepts mixed formats such as 2026-11-21, 21/11/2026, 8:05, 08:05."""
-  raw = date_s.astype(str).str.strip() + " " + time_s.astype(str).str.strip()
-  try:
-    return pd.to_datetime(raw, errors="coerce", dayfirst=True, format="mixed")
-  except (TypeError, ValueError):  # older pandas
-    return pd.to_datetime(raw, errors="coerce", dayfirst=True)
-
-
-def prepare_timeline(df):
-  """Clean the data and list anything that looks wrong, so bad rows are reported, not hidden."""
-  d = df.copy()
-  d.index = d.index + 2  # spreadsheet row numbers (row 1 is the header)
-  cc = "detected_condition" if "detected_condition" in d.columns else "condition"
-  missing = {"date", "time", "location", "throughput_mbps", cc} - set(d.columns)
-  if missing:
-    return None, [f"results.csv is missing column(s): {', '.join(sorted(missing))}"]
-
-  d["_ts"] = parse_timestamps(d["date"], d["time"])
-  d["_thr"] = pd.to_numeric(d["throughput_mbps"], errors="coerce")
-  names = {l.lower(): l for l in LOCATIONS}
-  d["_loc"] = d["location"].astype(str).str.strip().map(lambda x: names.get(x.lower(), x))
-  d["_cond"] = d[cc].astype(str).str.strip().str.title()
-
-  def rows(idx):
-    idx = list(idx)
-    return ", ".join(map(str, idx[:8])) + (" ..." if len(idx) > 8 else "")
-
-  problems = []
-  bad_ts = d.index[d["_ts"].isna()]
-  bad_thr = d.index[d["_thr"].isna() & d["_ts"].notna()]
-  if len(bad_ts):
-    problems.append(f"Skipped row(s) {rows(bad_ts)}: date or time could not be read.")
-  if len(bad_thr):
-    problems.append(f"Skipped row(s) {rows(bad_thr)}: throughput is empty or not a number.")
-  odd_loc = sorted(set(d["_loc"]) - set(LOCATIONS))
-  if odd_loc:
-    problems.append(f"Unexpected location name(s): {', '.join(odd_loc)}. Check for typos.")
-  odd_cond = sorted(set(d["_cond"]) - set(COND_COLORS))
-  if odd_cond:
-    problems.append(f"Unexpected condition value(s): {', '.join(odd_cond)} (drawn in grey).")
-  return d.dropna(subset=["_ts", "_thr"]), problems
-
-
-def draw_timeline(d, day="All days"):
-  import matplotlib
-  matplotlib.use("Agg")
-  import matplotlib.dates as mdates
-  import matplotlib.pyplot as plt
-
-  if day != "All days":
-    d = d[d["_ts"].dt.strftime("%Y-%m-%d") == day]
-  locs = [l for l in LOCATIONS if l in set(d["_loc"])] + sorted(set(d["_loc"]) - set(LOCATIONS))
-  fig, axes = plt.subplots(len(locs), 1, figsize=(11, 3.4 * len(locs)), squeeze=False)
-  multi_day = d["_ts"].dt.normalize().nunique() > 1
-
-  for ax, loc in zip(axes[:, 0], locs):
-    g = d[d["_loc"] == loc].sort_values("_ts")
-    for _, r in g.iterrows():  # light band behind every reading
-      ax.axvspan(r["_ts"] - pd.Timedelta(minutes=6), r["_ts"] + pd.Timedelta(minutes=6),
-                 color=COND_COLORS.get(r["_cond"], "#999999"), alpha=0.12, lw=0)
-    # dashed line only joins readings close in time (new segment after a 90 min gap or a new day)
-    seg = (g["_ts"].diff() > pd.Timedelta(minutes=90)).cumsum()
-    for _, s in g.groupby(seg):
-      ax.plot(s["_ts"], s["_thr"], "--", color="#888888", alpha=0.6, lw=1.3, zorder=1)
-    for cond, c in g.groupby("_cond"):
-      ax.scatter(c["_ts"], c["_thr"], s=90, color=COND_COLORS.get(cond, "#999999"),
-                 edgecolor="black", linewidth=0.9, label=cond, zorder=3)
-    ax.set_title(f"Network Congestion Timeline: {loc}", fontweight="bold")
-    ax.set_ylabel("Throughput (Mbps)", fontweight="bold")
-    ax.grid(True, ls="--", alpha=0.4)
-    lo, hi = g["_ts"].min(), g["_ts"].max()
-    pad = max((hi - lo) * 0.05, pd.Timedelta(minutes=30))  # a single reading still gets a sensible axis
-    ax.set_xlim(lo - pad, hi + pad)
-    span = max(g["_thr"].max() - g["_thr"].min(), 0.5)
-    ax.set_ylim(g["_thr"].min() - span * 0.15, g["_thr"].max() + span * 0.15)
-    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d %b\n%H:%M" if multi_day else "%H:%M"))
-    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1))
-  axes[-1, 0].set_xlabel("Time of Day (Hour:Minute)", fontweight="bold")
-  fig.tight_layout()
-  return fig
-
 
 with tab0:
   st.subheader("System architecture")
@@ -652,7 +545,6 @@ with tab0:
 
   if ADMIN:  # admin only; visitors do not see this section
     st.subheader("Quick launch")
-    st.caption("Running on: " + ("your Windows laptop (local)" if os.name == "nt" else "Streamlit Cloud server (Linux)"))
     if os.name == "nt":
       # Dashboard is running on your own Windows laptop: open the tools directly.
       fyp_dir = st.text_input("FYP folder", value=default_fyp_folder(), key="fyp_dir")
@@ -685,95 +577,42 @@ with tab0:
               except Exception as e:
                 st.error(f"Could not open Wireshark: {e}")
     else:
-      # Streamlit Cloud runs on a remote server, so it cannot start programs on your PC.
-      # Workaround: register three custom links on your laptop (one-time), then the
-      # buttons below open Wireshark / CMD on the laptop you are browsing from.
+      # Streamlit Cloud runs on a remote server, so it cannot open programs on your PC.
+      # Instead, give a tiny launcher that you run on your own laptop.
       st.info(
-          "This app is running on Streamlit Cloud (a remote server), so it cannot open"
-          " programs by itself. Do the one-time setup below on your Windows laptop. After"
-          " that, the three buttons open Wireshark / Command Prompt on that laptop."
+          "This app is running on Streamlit Cloud (a remote server), which cannot open"
+          " programs on your laptop. Download the launcher below, then double-click it on"
+          " your Windows laptop to open Wireshark and Command Prompt in your FYP folder."
       )
       fyp_path = st.text_input(
           "FYP folder on your laptop", value=r"%USERPROFILE%\Desktop\FYP", key="fyp_path_cloud"
       )
-      ws_cmd = (
-          r'if exist "C:\Program Files\Wireshark\Wireshark.exe" (start "" "C:\Program Files\Wireshark\Wireshark.exe")'
-          r' else if exist "C:\Program Files (x86)\Wireshark\Wireshark.exe" (start "" "C:\Program Files (x86)\Wireshark\Wireshark.exe")'
-          r' else (start "" wireshark)'
-      )
-      cmd_cmd = f'start "FYP" /d "{fyp_path}" cmd /k'
-      actions = {
-          "fypwireshark": ws_cmd,
-          "fypcmd": cmd_cmd,
-          "fypboth": cmd_cmd + " & " + ws_cmd,
-      }
-
-      def reg_quote(c):
-        return c.replace("\\", "\\\\").replace('"', '\\"')
-
-      setup, undo = ["Windows Registry Editor Version 5.00", ""], ["Windows Registry Editor Version 5.00", ""]
-      for name, c in actions.items():
-        key = "HKEY_CURRENT_USER\\Software\\Classes\\" + name
-        setup += [
-            f"[{key}]", f'@="URL:{name}"', '"URL Protocol"=""', "",
-            f"[{key}\\shell\\open\\command]", f'@="cmd.exe /c {reg_quote(c)}"', "",
-        ]
-        undo += [f"[-{key}]", ""]
-
-      d1, d2, _ = st.columns([2, 2, 3])
-      d1.download_button(
-          "1. Download setup (run once)", data="\r\n".join(setup).encode("utf-16"),
-          file_name="fyp_launcher_setup.reg", mime="application/octet-stream", **FULL,
-      )
-      d2.download_button(
-          "Undo setup", data="\r\n".join(undo).encode("utf-16"),
-          file_name="fyp_launcher_remove.reg", mime="application/octet-stream", **FULL,
-      )
-      st.caption(
-          "Double-click fyp_launcher_setup.reg once and choose Yes. Then click a button"
-          " below; the browser asks to open the program (tick 'Always allow')."
-      )
-
-      def link_btn(href, label, primary=False):
-        bg = "#4f9cff" if primary else "rgba(15,23,42,.72)"
-        return (
-            f'<a href="{href}" style="display:inline-block;padding:.55rem 1.1rem;margin:0 10px 8px 0;'
-            f"border-radius:8px;border:1px solid rgba(255,255,255,.28);background:{bg};"
-            f'color:#fff;font-weight:600;text-decoration:none;">{label}</a>'
-        )
-
-      st.markdown(
-          link_btn("fypwireshark://run", "Open Wireshark", True)
-          + link_btn("fypcmd://run", "Open CMD in FYP folder")
-          + link_btn("fypboth://run", "Open both"),
-          unsafe_allow_html=True,
+      bat = "\r\n".join([
+          "@echo off",
+          f'set "FYP={fyp_path}"',
+          'start "FYP" /d "%FYP%" cmd /k',
+          'if exist "C:\\Program Files\\Wireshark\\Wireshark.exe" (',
+          '  start "" "C:\\Program Files\\Wireshark\\Wireshark.exe"',
+          ') else if exist "C:\\Program Files (x86)\\Wireshark\\Wireshark.exe" (',
+          '  start "" "C:\\Program Files (x86)\\Wireshark\\Wireshark.exe"',
+          ") else (",
+          '  start "" wireshark',
+          ")",
+      ])
+      st.download_button(
+          "Download launcher (open_fyp_tools.bat)",
+          data=bat.encode("utf-8"),
+          file_name="open_fyp_tools.bat",
+          mime="application/octet-stream",
       )
 
 with tab1:
   st.subheader("Campus network congestion timeline")
-  if not os.path.exists("results.csv"):
-    st.info("'results.csv' not found yet.")
+  timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
+  if os.path.exists(timeline_path):
+    st.image(timeline_path, **FULL)
   else:
-    clean, problems = prepare_timeline(pd.read_csv("results.csv"))
-    for p in problems:
-      st.warning(p)
-    if clean is not None and len(clean):
-      days = sorted(clean["_ts"].dt.strftime("%Y-%m-%d").unique())
-      choice = "All days"
-      if len(days) > 1:
-        choice = st.selectbox("Day", ["All days"] + days[::-1], index=1, key="tl_day")
-      fig = draw_timeline(clean, choice)
-      st.pyplot(fig)
-      import matplotlib.pyplot as _plt
-      _plt.close(fig)
-    elif clean is not None:
-      st.info("No valid rows to plot yet.")
-  with st.expander("Original chart from stats_plots.py"):
-    timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
-    if os.path.exists(timeline_path):
-      st.image(timeline_path, **FULL)
-    else:
-      st.info("No timeline chart yet. Click 'Generate all charts & t-tests' in the sidebar.")
+    st.info("No timeline chart yet. Click 'Generate all charts & t-tests' in the sidebar.")
 
 with tab2:
   st.subheader("TCP vs UDP performance across detected congestion levels")
@@ -942,3 +781,4 @@ with tab5:
     st.dataframe(df_live, **FULL)
   else:
     st.info("Click 'Start live capture' to test your current network.")
+

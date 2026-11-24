@@ -143,6 +143,7 @@ st.markdown(CSS, unsafe_allow_html=True)
 # ------------------------------------------------------------------------------
 BG_DARKNESS = 0.55
 
+
 def apply_background():
   here = os.path.dirname(os.path.abspath(__file__))
   for name in ("background.png", "background.jpg", "background.jpeg", "background.webp"):
@@ -206,6 +207,7 @@ def apply_background():
       )
       return
 
+
 apply_background()
 
 # Streamlit renamed use_container_width -> width="stretch" (old one removed in newer versions)
@@ -218,6 +220,7 @@ IS_LOCAL = shutil.which("tshark") is not None
 COLORS = {"FSKM": "#a78bfa", "Collage": "#34d399", "Library": "#38bdf8", "Cafeteria": "#9aa3b5"}
 LOCATIONS = ["FSKM", "Collage", "Library", "Cafeteria"]
 
+
 def fetch(url, timeout):
   """GET with a browser User-Agent (many servers return 403 for urllib's default)."""
   req = urllib.request.Request(
@@ -225,11 +228,13 @@ def fetch(url, timeout):
   )
   return urllib.request.urlopen(req, timeout=timeout).read()
 
+
 DOWNLOAD_URLS = [
     "https://speed.cloudflare.com/__down?bytes=10000000",
     "https://proof.ovh.net/files/10Mb.dat",
     "http://speedtest.tele2.net/10MB.zip",
 ]
+
 
 def run_stats():
   return subprocess.run(
@@ -238,8 +243,10 @@ def run_stats():
       text=True,
   )
 
+
 def sec(label):
   st.sidebar.markdown(f'<div class="sec">{label}</div>', unsafe_allow_html=True)
+
 
 # Auto-generate charts on first load
 if (
@@ -279,6 +286,7 @@ def is_admin():
         st.error("Wrong password.")
   return False
 
+
 ADMIN = is_admin()
 if ADMIN:
   sec("Update statistical graphs")
@@ -308,6 +316,7 @@ if ADMIN:
       else:
         st.sidebar.error(f"Plot error:\n{res_plot.stderr}")
 
+
 # ==============================================================================
 # TOPBAR + HERO
 # ==============================================================================
@@ -333,11 +342,13 @@ high_n = (
 )
 high_pct = round(100 * high_n / n_runs) if n_runs else 0
 
+
 def proto_mean(col, proto):
   if not n_runs or "protocol" not in df_main.columns:
     return 0.0
   s = df_main.loc[df_main["protocol"] == proto, col]
   return float(s.mean()) if len(s) else 0.0
+
 
 tcp_thr, udp_thr = proto_mean("throughput_mbps", "TCP"), proto_mean("throughput_mbps", "UDP")
 tcp_jit, udp_jit = proto_mean("jitter_ms", "TCP"), proto_mean("jitter_ms", "UDP")
@@ -355,6 +366,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
 def kpi(icon, bg, label, pill, pill_cls, value, unit, foot):
   return (
       '<div class="kpi"><div class="top">'
@@ -363,6 +375,7 @@ def kpi(icon, bg, label, pill, pill_cls, value, unit, foot):
       f'<div class="val">{value}<small>{unit}</small></div>'
       f'<div class="foot">{foot}</div></div>'
   )
+
 
 st.markdown(
     '<div class="kpis">'
@@ -415,14 +428,16 @@ if n_runs and "location" in df_main.columns:
 # ==============================================================================
 # TABS
 # ==============================================================================
-tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
+tab0, tab1, tab2, tab3, tab_ins, tab4, tab5 = st.tabs([
     "Architecture & data collection",
     "Congestion timeline",
     "TCP vs UDP comparisons",
     "Statistical t-test & summary",
+    "Insights",
     "Master & split datasets",
     "Live network capture",
 ])
+
 
 # ------------------------------------------------------------------------------
 # Data collection schedule (Table 1 of the report)
@@ -445,6 +460,7 @@ SCHEDULE = [
     ("5:00 PM - 5:50 PM", "Collage", "Low", "TCP", "TCP_Collage_Low_Run1 - 5"),
     ("5:50 PM - 6:40 PM", "Collage", "Low", "UDP", "UDP_Collage_Low_Run1 - 5"),
 ]
+
 
 def schedule_df():
   """Schedule table; Detected condition & runs logged are filled from results.csv by file name."""
@@ -470,6 +486,7 @@ def schedule_df():
     })
   return pd.DataFrame(rows)
 
+
 def default_fyp_folder():
   home = os.path.expanduser("~")
   for p in (
@@ -480,6 +497,7 @@ def default_fyp_folder():
     if os.path.isdir(p):
       return p
   return os.getcwd()
+
 
 def find_wireshark():
   exe = shutil.which("wireshark")
@@ -492,6 +510,183 @@ def find_wireshark():
     if os.path.exists(p):
       return p
   return None
+
+
+# ------------------------------------------------------------------------------
+# Insights helpers (heatmap, box plot, progress, key findings)
+# ------------------------------------------------------------------------------
+INS_METRICS = {
+    "Throughput (Mbps)": "throughput_mbps",
+    "Latency (ms)": "latency_ms",
+    "Jitter (ms)": "jitter_ms",
+    "Packet loss (%)": "packet_loss_pct",
+    "Retransmissions (count)": "retransmissions",
+}
+COND_ORDER = ["Low", "Medium", "High"]
+PROTO_COLORS = {"TCP": "#ef4444", "UDP": "#0ea5e9"}
+
+
+def insights_df():
+  d = pd.read_csv("results.csv")
+  names = {l.lower(): l for l in LOCATIONS}
+  cc = "detected_condition" if "detected_condition" in d.columns else "condition"
+  d["_loc"] = (d["location"].astype(str).str.strip().map(lambda x: names.get(x.lower(), x))
+               if "location" in d.columns else "All")
+  d["_proto"] = d["protocol"].astype(str).str.strip().str.upper() if "protocol" in d.columns else "N/A"
+  d["_cond"] = d[cc].astype(str).str.strip().str.title() if cc in d.columns else "Unknown"
+  if "time" in d.columns:
+    t = d["time"].astype(str).str.strip()
+    try:
+      d["_hour"] = pd.to_datetime(t, errors="coerce", format="mixed").dt.hour
+    except (TypeError, ValueError):
+      d["_hour"] = pd.to_datetime(t, errors="coerce").dt.hour
+  else:
+    d["_hour"] = float("nan")
+  for col in INS_METRICS.values():
+    if col in d.columns:
+      d[col] = pd.to_numeric(d[col], errors="coerce")
+  return d
+
+
+def heatmap_fig(d, metric, label, by):
+  import matplotlib
+  matplotlib.use("Agg")
+  import matplotlib.pyplot as plt
+
+  g = d.copy()
+  if by == "Hour of day":
+    g = g.dropna(subset=["_hour"])
+    g["_col"] = g["_hour"].astype(int)
+  else:
+    g["_col"] = g["_cond"]
+  g = g.dropna(subset=[metric])
+  if g.empty:
+    return None
+  mean = g.pivot_table(index="_loc", columns="_col", values=metric, aggfunc="mean")
+  cnt = g.pivot_table(index="_loc", columns="_col", values=metric, aggfunc="count")
+  rows = [l for l in LOCATIONS if l in mean.index] + sorted(set(mean.index) - set(LOCATIONS))
+  cols = ([c for c in COND_ORDER if c in mean.columns] + sorted(set(mean.columns) - set(COND_ORDER), key=str)
+          if by != "Hour of day" else sorted(mean.columns))
+  mean, cnt = mean.loc[rows, cols], cnt.loc[rows, cols]
+  cmap = "RdYlGn" if metric == "throughput_mbps" else "RdYlGn_r"  # green = good
+  fig, ax = plt.subplots(figsize=(max(6.5, 1.15 * len(cols) + 3), 0.95 * len(rows) + 1.8))
+  im = ax.imshow(mean.values.astype(float), cmap=cmap, aspect="auto")
+  ax.set_xticks(range(len(cols)))
+  ax.set_xticklabels([f"{c:02d}:00" if by == "Hour of day" else c for c in cols])
+  ax.set_yticks(range(len(rows)))
+  ax.set_yticklabels(rows)
+  for i in range(len(rows)):
+    for j in range(len(cols)):
+      v, n = mean.values[i, j], cnt.values[i, j]
+      if pd.notna(v):
+        ax.text(j, i, f"{v:.2f}\n(n={int(n)})", ha="center", va="center", fontsize=8)
+  ax.set_title(f"Mean {label}: location vs {'hour of day' if by == 'Hour of day' else 'congestion level'}",
+               fontweight="bold")
+  fig.colorbar(im, ax=ax, label=label)
+  fig.tight_layout()
+  return fig
+
+
+def boxplot_fig(d, metric, label):
+  import matplotlib
+  matplotlib.use("Agg")
+  import matplotlib.pyplot as plt
+  from matplotlib.patches import Patch
+
+  g = d.dropna(subset=[metric])
+  levels = [c for c in COND_ORDER if c in set(g["_cond"])]
+  protos = [p for p in ("TCP", "UDP") if p in set(g["_proto"])]
+  if not levels or not protos:
+    return None
+  fig, ax = plt.subplots(figsize=(8, 4.6))
+  width = 0.32
+  for pi, p in enumerate(protos):
+    for li, lv in enumerate(levels):
+      vals = g[(g["_proto"] == p) & (g["_cond"] == lv)][metric].values
+      if len(vals) == 0:
+        continue
+      pos = li + (pi - (len(protos) - 1) / 2) * (width + 0.06)
+      col = PROTO_COLORS[p]
+      ax.boxplot(vals, positions=[pos], widths=width, patch_artist=True, showfliers=False,
+                 boxprops=dict(facecolor=col, alpha=0.35, edgecolor=col),
+                 medianprops=dict(color="black", lw=1.6),
+                 whiskerprops=dict(color=col), capprops=dict(color=col))
+      jitter = (pd.Series(range(len(vals))).sample(frac=1, random_state=li + pi).values % 7 - 3) * 0.018
+      ax.scatter(pos + jitter, vals, s=18, color=col, edgecolor="black", linewidth=0.4, zorder=3)
+  ax.set_xticks(range(len(levels)))
+  ax.set_xticklabels(levels)
+  ax.set_xlabel("Congestion level", fontweight="bold")
+  ax.set_ylabel(label, fontweight="bold")
+  ax.set_title(f"{label} distribution: TCP vs UDP", fontweight="bold")
+  ax.grid(True, axis="y", ls="--", alpha=0.4)
+  ax.legend(handles=[Patch(facecolor=PROTO_COLORS[p], alpha=0.5, label=p) for p in protos])
+  fig.tight_layout()
+  return fig
+
+
+def progress_by_location():
+  planned = {}
+  for _, loc, _, _, _ in SCHEDULE:
+    planned[loc] = planned.get(loc, 0) + 5
+  done = {l: 0 for l in planned}
+  for _, r in schedule_df().iterrows():
+    lg = str(r["Runs Logged"])
+    if "/" in lg:
+      done[r["Location"]] += min(int(lg.split("/")[0]), 5)
+  by_name = True
+  if sum(done.values()) == 0 and os.path.exists("results.csv"):  # file names do not follow the pattern
+    by_name = False
+    d = pd.read_csv("results.csv")
+    if "location" in d.columns:
+      for loc, n in d["location"].astype(str).str.strip().value_counts().items():
+        key = next((l for l in planned if l.lower() == loc.lower()), None)
+        if key:
+          done[key] = min(int(n), planned[key])
+  return done, planned, by_name
+
+
+def key_findings(d):
+  out = []
+  locs = sorted(set(d["_loc"]))
+  out.append(f"{len(d)} runs recorded across {len(locs)} location(s): {', '.join(locs)}.")
+
+  def pmean(col, p):
+    if col not in d.columns:
+      return None
+    v = d.loc[d["_proto"] == p, col].dropna()
+    return float(v.mean()) if len(v) else None
+
+  t, u = pmean("throughput_mbps", "TCP"), pmean("throughput_mbps", "UDP")
+  if t is not None and u is not None and min(t, u) > 0:
+    hi, lo = ("UDP", "TCP") if u > t else ("TCP", "UDP")
+    diff = (max(t, u) - min(t, u)) / min(t, u) * 100
+    out.append(f"Throughput: {hi} averaged {max(t, u):.2f} Mbps vs {min(t, u):.2f} Mbps for {lo} ({diff:+.1f}%).")
+  for col, name in (("latency_ms", "latency"), ("jitter_ms", "jitter"), ("packet_loss_pct", "packet loss")):
+    a, b = pmean(col, "TCP"), pmean(col, "UDP")
+    if a is not None and b is not None and (a > 0 or b > 0):
+      better = "TCP" if a < b else "UDP" if b < a else "Both"
+      out.append(f"Mean {name}: TCP {a:.2f} vs UDP {b:.2f} (lower for {better}).")
+  r = pmean("retransmissions", "TCP")
+  if r is not None:
+    out.append(f"TCP averaged {r:.1f} retransmissions per run.")
+
+  share = d["_cond"].value_counts(normalize=True) * 100
+  if len(share):
+    out.append("Congestion mix: " + ", ".join(f"{c} {share.get(c, 0):.0f}%" for c in COND_ORDER if c in share.index) + ".")
+  if "throughput_mbps" in d.columns:
+    lm = d.groupby("_cond")["throughput_mbps"].mean()
+    if "Low" in lm.index and "High" in lm.index and lm["Low"] > 0:
+      out.append(f"Throughput falls {(lm['Low'] - lm['High']) / lm['Low'] * 100:.1f}% from Low to High congestion "
+                 f"({lm['Low']:.2f} to {lm['High']:.2f} Mbps).")
+    bl = d.groupby("_loc")["throughput_mbps"].mean().dropna()
+    if len(bl) > 1:
+      out.append(f"Best location: {bl.idxmax()} ({bl.max():.2f} Mbps); lowest: {bl.idxmin()} ({bl.min():.2f} Mbps).")
+    bh = d.dropna(subset=["_hour", "throughput_mbps"]).groupby("_hour")["throughput_mbps"].agg(["mean", "count"])
+    bh = bh[bh["count"] >= 2]
+    if len(bh) > 1:
+      out.append(f"Lowest average throughput around {int(bh['mean'].idxmin()):02d}:00 ({bh['mean'].min():.2f} Mbps).")
+  return out
+
 
 with tab0:
   st.subheader("System architecture")
@@ -545,6 +740,7 @@ with tab0:
 
   if ADMIN:  # admin only; visitors do not see this section
     st.subheader("Quick launch")
+    st.caption("Running on: " + ("your Windows laptop (local)" if os.name == "nt" else "Streamlit Cloud server (Linux)"))
     if os.name == "nt":
       # Dashboard is running on your own Windows laptop: open the tools directly.
       fyp_dir = st.text_input("FYP folder", value=default_fyp_folder(), key="fyp_dir")
@@ -577,33 +773,68 @@ with tab0:
               except Exception as e:
                 st.error(f"Could not open Wireshark: {e}")
     else:
-      # Streamlit Cloud runs on a remote server, so it cannot open programs on your PC.
-      # Instead, give a tiny launcher that you run on your own laptop.
+      # Streamlit Cloud runs on a remote server, so it cannot start programs on your PC.
+      # Workaround: register three custom links on your laptop (one-time), then the
+      # buttons below open Wireshark / CMD on the laptop you are browsing from.
       st.info(
-          "This app is running on Streamlit Cloud (a remote server), which cannot open"
-          " programs on your laptop. Download the launcher below, then double-click it on"
-          " your Windows laptop to open Wireshark and Command Prompt in your FYP folder."
+          "This app is running on Streamlit Cloud (a remote server), so it cannot open"
+          " programs by itself. Do the one-time setup below on your Windows laptop. After"
+          " that, the three buttons open Wireshark / Command Prompt on that laptop."
       )
       fyp_path = st.text_input(
           "FYP folder on your laptop", value=r"%USERPROFILE%\Desktop\FYP", key="fyp_path_cloud"
       )
-      bat = "\r\n".join([
-          "@echo off",
-          f'set "FYP={fyp_path}"',
-          'start "FYP" /d "%FYP%" cmd /k',
-          'if exist "C:\\Program Files\\Wireshark\\Wireshark.exe" (',
-          '  start "" "C:\\Program Files\\Wireshark\\Wireshark.exe"',
-          ') else if exist "C:\\Program Files (x86)\\Wireshark\\Wireshark.exe" (',
-          '  start "" "C:\\Program Files (x86)\\Wireshark\\Wireshark.exe"',
-          ") else (",
-          '  start "" wireshark',
-          ")",
-      ])
-      st.download_button(
-          "Download launcher (open_fyp_tools.bat)",
-          data=bat.encode("utf-8"),
-          file_name="open_fyp_tools.bat",
-          mime="application/octet-stream",
+      ws_cmd = (
+          r'if exist "C:\Program Files\Wireshark\Wireshark.exe" (start "" "C:\Program Files\Wireshark\Wireshark.exe")'
+          r' else if exist "C:\Program Files (x86)\Wireshark\Wireshark.exe" (start "" "C:\Program Files (x86)\Wireshark\Wireshark.exe")'
+          r' else (start "" wireshark)'
+      )
+      cmd_cmd = f'start "FYP" /d "{fyp_path}" cmd /k'
+      actions = {
+          "fypwireshark": ws_cmd,
+          "fypcmd": cmd_cmd,
+          "fypboth": cmd_cmd + " & " + ws_cmd,
+      }
+
+      def reg_quote(c):
+        return c.replace("\\", "\\\\").replace('"', '\\"')
+
+      setup, undo = ["Windows Registry Editor Version 5.00", ""], ["Windows Registry Editor Version 5.00", ""]
+      for name, c in actions.items():
+        key = "HKEY_CURRENT_USER\\Software\\Classes\\" + name
+        setup += [
+            f"[{key}]", f'@="URL:{name}"', '"URL Protocol"=""', "",
+            f"[{key}\\shell\\open\\command]", f'@="cmd.exe /c {reg_quote(c)}"', "",
+        ]
+        undo += [f"[-{key}]", ""]
+
+      d1, d2, _ = st.columns([2, 2, 3])
+      d1.download_button(
+          "1. Download setup (run once)", data="\r\n".join(setup).encode("utf-16"),
+          file_name="fyp_launcher_setup.reg", mime="application/octet-stream", **FULL,
+      )
+      d2.download_button(
+          "Undo setup", data="\r\n".join(undo).encode("utf-16"),
+          file_name="fyp_launcher_remove.reg", mime="application/octet-stream", **FULL,
+      )
+      st.caption(
+          "Double-click fyp_launcher_setup.reg once and choose Yes. Then click a button"
+          " below; the browser asks to open the program (tick 'Always allow')."
+      )
+
+      def link_btn(href, label, primary=False):
+        bg = "#4f9cff" if primary else "rgba(15,23,42,.72)"
+        return (
+            f'<a href="{href}" style="display:inline-block;padding:.55rem 1.1rem;margin:0 10px 8px 0;'
+            f"border-radius:8px;border:1px solid rgba(255,255,255,.28);background:{bg};"
+            f'color:#fff;font-weight:600;text-decoration:none;">{label}</a>'
+        )
+
+      st.markdown(
+          link_btn("fypwireshark://run", "Open Wireshark", True)
+          + link_btn("fypcmd://run", "Open CMD in FYP folder")
+          + link_btn("fypboth://run", "Open both"),
+          unsafe_allow_html=True,
       )
 
 with tab1:
@@ -649,6 +880,69 @@ with tab3:
       st.dataframe(pd.read_csv("ttest.csv"), **FULL)
     else:
       st.warning("'ttest.csv' not generated yet.")
+
+with tab_ins:
+  if not os.path.exists("results.csv"):
+    st.info("'results.csv' not found yet.")
+  else:
+    di = insights_df()
+
+    st.subheader("Key findings")
+    items = "".join(f"<li>{x}</li>" for x in key_findings(di))
+    st.markdown(f'<div class="panel"><ol class="steps">{items}</ol></div>', unsafe_allow_html=True)
+    st.caption(
+        "Generated from the averages in results.csv. Check the Welch's t-test tab before"
+        " calling a difference significant."
+    )
+
+    st.subheader("Data collection progress")
+    done, planned, by_name = progress_by_location()
+    tot_done, tot_plan = sum(done.values()), sum(planned.values())
+    pct = round(100 * tot_done / tot_plan) if tot_plan else 0
+    bars = ""
+    for loc in planned:
+      p = round(100 * done[loc] / planned[loc])
+      c = COLORS.get(loc, "#9aa3b5")
+      bars += (
+          f'<div class="loc"><div class="n"><span class="dot" style="background:{c}"></span>{loc}</div>'
+          f'<div class="v">{done[loc]}<small>/ {planned[loc]} runs</small></div>'
+          f'<div class="bar"><i style="width:{p}%;background:{c}"></i></div></div>'
+      )
+    st.markdown(
+        '<div class="panel"><div class="ringwrap" style="margin-bottom:22px">'
+        f'<div class="ring" style="background:conic-gradient(#34d399 {pct}%, rgba(255,255,255,.08) 0)">'
+        f"<span>{pct}%</span></div><div><b>{tot_done} of {tot_plan} planned runs recorded</b>"
+        f"<small>16 sessions x 5 runs</small></div></div>"
+        f'<div class="locs">{bars}</div></div>',
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Counted from the file-name pattern in the schedule." if by_name else
+        "File names do not match the schedule pattern, so runs are counted per location instead."
+    )
+
+    st.subheader("Heatmap & distribution")
+    avail = {k: v for k, v in INS_METRICS.items() if v in di.columns}
+    if not avail:
+      st.warning("No metric columns found in results.csv.")
+    else:
+      c1, c2 = st.columns(2)
+      label = c1.selectbox("Metric", list(avail), key="ins_metric")
+      by = c2.radio("Heatmap columns", ["Congestion level", "Hour of day"], horizontal=True, key="ins_by")
+      metric = avail[label]
+      import matplotlib.pyplot as _plt
+      fig_h = heatmap_fig(di, metric, label, by)
+      if fig_h is None:
+        st.info("Not enough data for the heatmap yet.")
+      else:
+        st.pyplot(fig_h)
+        _plt.close(fig_h)
+      fig_b = boxplot_fig(di, metric, label)
+      if fig_b is None:
+        st.info("Not enough TCP/UDP data for the box plot yet.")
+      else:
+        st.pyplot(fig_b)
+        _plt.close(fig_b)
 
 with tab4:
   st.subheader("Dataset explorer")
@@ -781,4 +1075,3 @@ with tab5:
     st.dataframe(df_live, **FULL)
   else:
     st.info("Click 'Start live capture' to test your current network.")
-

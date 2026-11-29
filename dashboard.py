@@ -10,6 +10,12 @@ import time
 import urllib.request
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
+
+try:
+  import animated_cards as ac  # animated line/bar cards (animated_cards.py next to this file)
+except Exception:
+  ac = None  # file missing -> the dashboard falls back to the static PNG charts
 
 TITLE = (
     "Comparative Performance Analysis of TCP and UDP Protocols Under Diverse"
@@ -211,6 +217,13 @@ apply_background()
 # Streamlit renamed use_container_width -> width="stretch" (old one removed in newer versions)
 _v = tuple(int(x) for x in st.__version__.split(".")[:2] if x.isdigit())
 FULL = {"width": "stretch"} if _v >= (1, 50) else {"use_container_width": True}
+
+def show_html(html, height):
+  """Embed an animated card. st.iframe in newer Streamlit; components.html in older versions."""
+  if hasattr(st, "iframe"):
+    st.iframe(html, height="content")
+  else:
+    components.html(html, height=height)
 
 # Local = tshark available (Wireshark installed). Cloud deployments hide capture tools.
 IS_LOCAL = shutil.which("tshark") is not None
@@ -608,10 +621,23 @@ with tab0:
 
 with tab1:
   st.subheader("Campus network congestion timeline")
+  shown = False
+  if ac is not None and df_main is not None and cond_col in df_main.columns:
+    present = df_main["location"].astype(str).str.strip().unique().tolist()
+    locs_present = [l for l in LOCATIONS if l in present] + sorted(l for l in present if l not in LOCATIONS)
+    busiest = df_main["location"].astype(str).str.strip().value_counts().idxmax()  # most runs first
+    sel_loc = st.radio("Location", locs_present, index=locs_present.index(busiest),
+                       horizontal=True, key="tl_loc")
+    try:
+      show_html(ac.line_card(df_main, cond_col, sel_loc), 540)
+      shown = True
+    except Exception as e:
+      st.warning(f"Animated chart unavailable: {e}")
   timeline_path = os.path.join("charts", "timeline_congestion_profile.png")
   if os.path.exists(timeline_path):
-    st.image(timeline_path, **FULL)
-  else:
+    with st.expander("Static chart (for the report)", expanded=not shown):
+      st.image(timeline_path, **FULL)
+  elif not shown:
     st.info("No timeline chart yet. Click 'Generate all charts & t-tests' in the sidebar.")
 
 with tab2:
@@ -623,16 +649,30 @@ with tab2:
       "Packet loss (%)": "packet_loss_pct.png",
       "Retransmissions (count)": "retransmissions.png",
   }
-  cols = st.columns(2)
+  animated_ok = False
+  if ac is not None and df_main is not None and cond_col in df_main.columns:
+    metric_keys = {t: f.replace(".png", "") for t, f in metric_charts.items()}
+    pick = st.radio("Metric", list(metric_keys), horizontal=True, key="bar_metric")
+    try:
+      show_html(ac.bar_card(df_main, cond_col, metric_keys[pick]), 520)
+      animated_ok = True
+    except Exception as e:
+      st.warning(f"Animated chart unavailable: {e}")
+
   found = False
+  cols_static = None
   for idx, (title, filename) in enumerate(metric_charts.items()):
     img_path = os.path.join("charts", filename)
     if os.path.exists(img_path):
-      found = True
-      with cols[idx % 2]:
+      if not found:
+        found = True
+        holder = st.expander("Static charts (for the report)", expanded=not animated_ok)
+        with holder:
+          cols_static = st.columns(2)
+      with cols_static[idx % 2]:
         st.markdown(f"**{title}**")
         st.image(img_path, **FULL)
-  if not found:
+  if not found and not animated_ok:
     st.info("No comparison charts generated yet.")
 
 with tab3:
@@ -781,4 +821,3 @@ with tab5:
     st.dataframe(df_live, **FULL)
   else:
     st.info("Click 'Start live capture' to test your current network.")
-

@@ -72,9 +72,12 @@ def plot_timeline(df, col_name):
                 c_df = d_df[d_df[col_name] == cond]
                 if c_df.empty:
                     continue
+                # older dates: bigger marker at the back; newer dates: smaller, on top,
+                # so points at the same time/value never hide each other
+                k = all_days.index(day)
                 ax.scatter(c_df['tod'], c_df['throughput_mbps'], color=colors[cond],
-                           marker=day_marker[day], s=120, alpha=1.0,
-                           edgecolors='black', zorder=2)
+                           marker=day_marker[day], s=max(50, 190 - 55 * k), alpha=0.9,
+                           edgecolors='black', linewidths=1.2, zorder=3 + k)
                 # colour block for the 10-minute run
                 for _, row in c_df.iterrows():
                     ax.axvspan(row['tod'], row['tod'] + pd.Timedelta(minutes=10),

@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""
+animated_cards.py - animated line card + animated bar card for the dashboard.
+
+Entrance animation copied from the two reference videos:
+  * line card : card opens from a thin vertical pill, end dot + dashed drop line
+                pop in, the curve draws left->right, the big number counts up.
+  * bar card  : card reveals from the bottom, bars grow up one by one,
+                value labels and axis labels fade in.
+Unlike the videos there is NO exit animation: when the entrance finishes the
+card simply stays in its final state. (A small "Replay" link is provided.)
+
+Usage in Streamlit:
+    import streamlit.components.v1 as components
+    import animated_cards as ac
+    components.html(ac.line_card(df, "detected_condition", "Collage"), height=440)
+    components.html(ac.bar_card(df, "detected_condition", "throughput_mbps"), height=440)
+
+Standalone test (writes line_card.html and bar_card.html):
+    python animated_cards.py results.csv Collage
+"""
+import html
+import json
+import math
+import sys
+import numpy as np
+import pandas as pd
+
+ORDER = ["Low", "Medium", "High"]
+COND_COLORS = {"Low": "#2ca02c", "Medium": "#ff7f0e", "High": "#d62728"}
+METRICS = {"throughput_mbps": ("Throughput", "Mbps", 2),
+           "latency_ms": ("Latency", "ms", 1),
+           "jitter_ms": ("Jitter", "ms", 2),
+           "packet_loss_pct": ("Packet loss", "%", 3),
+           "retransmissions": ("Retransmissions", "count", 0)}
+
+
+# ------------------------------------------------------------------ data helpers
+def _prep(df, col_name):
+    d = df.copy()
+    d["datetime"] = pd.to_datetime(d["date"].astype(str) + " " + d["time"].astype(str),
+                                   format="mixed", dayfirst=True)
+    d["minute"] = d["datetime"].dt.hour * 60 + d["datetime"].dt.minute   # time of day only
+    d["location"] = d["location"].astype(str).str.strip()
+    d[col_name] = d[col_name].astype(str).str.strip().str.title()
+    d["protocol"] = d["protocol"].astype(str).str.strip().str.upper()
+    for m in METRICS:
+        if m in d.columns:
+            d[m] = pd.to_numeric(d[m], errors="coerce")
+    return d
+
+
+def _nice_step(raw):
+    if raw <= 0:
+        return 1.0
+    exp = math.floor(math.log10(raw))
+    f = raw / 10 ** exp
+    nf = 1 if f <= 1 else 2 if f <= 2 else 2.5 if f <= 2.5 else 5 if f <= 5 else 10
+    return nf * 10 ** exp
+
+
+def _ticks(lo, hi, n=4, zero_based=False):
+    if zero_based:
+        lo = 0.0
+    if hi == lo:
+        hi = lo + 1
+    step = _nice_step((hi - lo) / n)
+    t0 = math.floor(lo / step + 1e-9) * step
+    t1 = math.ceil(hi / step - 1e-9) * step
+    out, v = [], t0
+    while v <= t1 + step * 1e-6:
+        out.append(round(v, 10))
+        v += step
+    return out
+
+
+def _fmt(v, decimals):
+    s = f"{v:,.{decimals}f}"
+    return s.replace(",", " ") if decimals == 0 else s
+
+
+def _monotone_path(pts):
+    """Smooth curve through points without overshoot (Fritsch-Carlson)."""
+    n = len(pts)
+    if n == 1:
+        return f"M{pts[0][0]:.1f},{pts[0][1]:.1f}"
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    h = [xs[i + 1] - xs[i] for i in range(n - 1)]
+    d = [(ys[i + 1] - ys[i]) / h[i] for i in range(n - 1)]
+    m = [d[0]] + [(d[i - 1] + d[i]) / 2 if d[i - 1] * d[i] > 0 else 0.0 for i in range(1, n - 1)] + [d[-1]]
+    for i in range(n - 1):
+        if d[i] == 0:
+            m[i] = m[i + 1] = 0.0
+            continue
+        a, b = m[i] / d[i], m[i + 1] / d[i]
+        s = a * a + b * b
+        if s > 9:
+            t = 3 / math.sqrt(s)
+            m[i], m[i + 1] = t * a * d[i], t * b * d[i]
+    path = f"M{xs[0]:.1f},{ys[0]:.1f}"
+    for i in range(n - 1):
+        c1 = (xs[i] + h[i] / 3, ys[i] + m[i] * h[i] / 3)
+        c2 = (xs[i + 1] - h[i] / 3, ys[i + 1] - m[i + 1] * h[i] / 3)
+        path += f" C{c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {xs[i + 1]:.1f},{ys[i + 1]:.1f}"
+    return path
+
+
+_BASE_CSS = """
+*{box-sizing:border-box;margin:0}
+html,body{background:transparent;font-family:Inter,'Segoe UI',system-ui,-apple-system,sans-serif;color:#14142b}
+.wrap{max-width:780px;margin:0 auto;padding:6px 2px 4px}
+.card{position:relative;border-radius:26px;padding:26px 30px 22px}
+.card:not(.play){visibility:hidden}
+.replay{display:block;margin:8px 6px 0 auto;background:none;border:0;color:#9a9ab5;font-size:12px;cursor:pointer}
+.replay:hover{color:#6a6a8a}
+svg{display:block;width:100%;height:auto;overflow:visible}
+.tick{font-size:11px;fill:#8d8da8}
+.tick.last{fill:#14142b;font-weight:600}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;animation-delay:0s!important}}
+"""
+
+_REPLAY_JS = """
+<script>
+(function(){
+  var card=document.getElementById('card');
+  var num=document.getElementById('num');
+  function count(){
+    if(!num) return;
+    var target=parseFloat(num.dataset.value), dec=parseInt(num.dataset.dec,10)||0;
+    var start=null, delay=num.dataset.delay?parseFloat(num.dataset.delay):350, dur=1100;
+    function fmt(v){var s=v.toFixed(dec); if(dec===0){s=s.replace(/\\B(?=(\\d{3})+(?!\\d))/g,' ');} return s;}
+    num.textContent=fmt(0);
+    function step(ts){
+      if(start===null) start=ts;
+      var t=(ts-start-delay)/dur;
+      if(t<0){requestAnimationFrame(step);return;}
+      t=Math.min(t,1); var e=1-Math.pow(1-t,3);
+      num.textContent=fmt(target*e);
+      if(t<1) requestAnimationFrame(step); else num.textContent=fmt(target);
+    }
+    requestAnimationFrame(step);
+  }
+  function play(){card.classList.remove('play'); void card.offsetWidth; card.classList.add('play'); count();}
+  document.getElementById('replay').addEventListener('click',play);
+  var started=false;
+  function startOnce(){ if(!started){started=true; play();} }
+  if('IntersectionObserver' in window){
+    var io=new IntersectionObserver(function(es){
+      es.forEach(function(e){ if(e.isIntersecting){ startOnce(); io.disconnect(); } });
+    },{threshold:0.25});
+    io.observe(card);
+  } else { startOnce(); }
+})();
+</script>
+"""
+
+
+# ------------------------------------------------------------------ LINE CARD
+def line_card(df, col_name="detected_condition", location="Collage",
+              metric="throughput_mbps", show_points=True):
+    name, unit, dec = METRICS[metric]
+    d = _prep(df, col_name)
+    d = d[(d["location"].str.lower() == location.lower()) & d[col_name].isin(ORDER)].dropna(subset=[metric])
+    d = d.sort_values(["minute", "protocol", "run"]).reset_index(drop=True)
+    if d.empty:
+        raise ValueError(f"No valid rows for location '{location}'")
+
+    W, H = 720, 300
+    L, R, T, B = 52, 700, 24, 254          # plot box
+    ymin, ymax = d[metric].min(), d[metric].max()
+    pad = (ymax - ymin) * 0.12 or abs(ymax) * 0.05 or 0.5
+    yt = _ticks(ymin - pad, ymax + pad, 3, zero_based=(ymin >= 0 and ymin < (ymax - ymin) * 0.4))
+    y0, y1 = yt[0], yt[-1]
+    xmin, xmax = d["minute"].min() - 20, d["minute"].max() + 20
+    if xmax - xmin < 120:
+        mid = (xmin + xmax) / 2
+        xmin, xmax = mid - 60, mid + 60
+    sx = lambda m: L + (m - xmin) / (xmax - xmin) * (R - L)
+    sy = lambda v: B - (v - y0) / (y1 - y0) * (B - T)
+
+    # strictly increasing x so the smooth curve is defined
+    xs = []
+    for m in d["minute"]:
+        x = sx(m)
+        xs.append(x if not xs or x > xs[-1] + 0.3 else xs[-1] + 0.3)
+    pts = [(x, sy(v)) for x, v in zip(xs, d[metric])]
+    path = _monotone_path(pts)
+
+    grid = "".join(
+        f'<line x1="{L}" x2="{R}" y1="{sy(v):.1f}" y2="{sy(v):.1f}" stroke="#b9b9d8" stroke-dasharray="3 5" stroke-width="1"/>'
+        f'<text class="tick" x="{L - 12}" y="{sy(v) + 4:.1f}" text-anchor="end">{_fmt(v, 1 if (y1 - y0) < 8 else 0)}</text>'
+        for v in yt)
+
+    span_h = (xmax - xmin) / 60
+    hstep = 1 if span_h <= 7 else 2
+    xl = ""
+    for hr in range(math.ceil(xmin / 60), math.floor(xmax / 60) + 1):
+        if hr % hstep == 0:
+            xl += f'<text class="tick" x="{sx(hr * 60):.1f}" y="{B + 30}" text-anchor="middle">{hr:02d}:00</text>'
+
+    lx, ly = pts[-1]
+    last_cond = d[col_name].iloc[-1]
+    pts_svg = ""
+    if show_points:
+        for (x, y), (_, r) in zip(pts, d.iterrows()):
+            c = COND_COLORS[r[col_name]]
+            tip = html.escape(f"{int(r['minute'] // 60):02d}:{int(r['minute'] % 60):02d} · {r['protocol']} run {int(r['run'])} · "
+                              f"{_fmt(r[metric], dec)} {unit} · {r[col_name]}")
+            pts_svg += (f'<g class="pt"><circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="{c}" stroke="#14142b" stroke-width=".8"/>'
+                        f'<circle cx="{x:.1f}" cy="{y:.1f}" r="10" fill="transparent"><title>{tip}</title></circle></g>')
+
+    legend = "".join(f'<span><i style="background:{COND_COLORS[c]}"></i>{c}</span>'
+                     for c in ORDER if (d[col_name] == c).any())
+    mean = float(d[metric].mean())
+    n_days = d["datetime"].dt.normalize().nunique()
+
+    css = _BASE_CSS + """
+.card{background:#dfdff4}
+.top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px}
+.kicker{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:#7b7b99;font-weight:600}
+.big{font-size:46px;font-weight:500;letter-spacing:-.01em;line-height:1.15;margin-top:4px;font-variant-numeric:tabular-nums}
+.big small{font-size:15px;color:#6f6f8f;font-weight:500;margin-left:8px;letter-spacing:0}
+.badge{display:inline-flex;align-items:center;gap:6px;border:1.2px solid #14142b;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:500;margin-top:6px}
+.legend{display:flex;gap:14px;font-size:11px;color:#6f6f8f;margin-top:8px}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;border:1px solid #14142b;vertical-align:-.5px}
+.note{font-size:11px;color:#8d8da8;margin-top:10px}
+.curve{fill:none;stroke:#14142b;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.drop{stroke:#14142b;stroke-width:1.3;stroke-dasharray:3 4}
+.enddot{fill:#fff;stroke:#14142b;stroke-width:2}
+.drop,.enddot{transform-box:fill-box;transform-origin:50% 100%}
+.enddot{transform-origin:50% 50%}
+/* ---- entrance (plays once, then stays) ---- */
+.card.play{animation:cardOpen .95s cubic-bezier(.22,1,.36,1) both}
+@keyframes cardOpen{
+  0%{clip-path:inset(0 46% 0 46% round 26px);opacity:0}
+  12%{opacity:1}
+  100%{clip-path:inset(0 0 0 0 round 26px);opacity:1}}
+.card.play .top,.card.play .legend,.card.play .note{animation:fadeUp .6s cubic-bezier(.22,1,.36,1) .35s both}
+.card.play .gridg,.card.play .xl{animation:fadeIn .6s ease .4s both}
+.card.play .drop{animation:grow .55s cubic-bezier(.22,1,.36,1) .3s both}
+.card.play .enddot{animation:pop .45s cubic-bezier(.34,1.56,.64,1) .55s both}
+.card.play .curve{stroke-dasharray:1;stroke-dashoffset:1;animation:draw 1.35s cubic-bezier(.45,0,.2,1) .55s both}
+.card.play .pt{animation:fadeIn .5s ease 1.7s both}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+"""
+    body = f"""
+<div class="wrap">
+ <div class="card" id="card">
+  <div class="top">
+   <div>
+     <div class="kicker">{html.escape(location)} · {name}</div>
+     <div class="big"><span id="num" data-value="{mean:.6f}" data-dec="{dec}">{_fmt(mean, dec)}</span><small>{unit} avg</small></div>
+   </div>
+   <div class="badge">&#8599; {len(d)} run{"" if len(d) == 1 else "s"}</div>
+  </div>
+  <svg viewBox="0 0 {W} {H}" role="img" aria-label="{name} over time of day">
+   <g class="gridg">{grid}</g>
+   <line class="drop" x1="{lx:.1f}" x2="{lx:.1f}" y1="{ly:.1f}" y2="{B}"/>
+   <path class="curve" pathLength="1" d="{path}"/>
+   {pts_svg}
+   <circle class="enddot" cx="{lx:.1f}" cy="{ly:.1f}" r="4.6"/>
+   <g class="xl">{xl}</g>
+  </svg>
+  <div class="legend">{legend}</div>
+  <div class="note">Runs from all capture dates ({n_days} days) are pooled and plotted by time of day. Curve is smoothed for display; hover a dot for the exact run.</div>
+ </div>
+ <button class="replay" id="replay">&#8635; Replay</button>
+</div>"""
+    return f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>{css}</style><noscript><style>.card{{visibility:visible!important}}</style></noscript></head><body>{body}{_REPLAY_JS}</body></html>"
+
+
+# ------------------------------------------------------------------- BAR CARD
+def bar_card(df, col_name="detected_condition", metric="throughput_mbps"):
+    name, unit, dec = METRICS[metric]
+    d = _prep(df, col_name)
+    d = d[d[col_name].isin(ORDER)]
+
+    stats = {}
+    for cond in ORDER:
+        for proto in ("TCP", "UDP"):
+            s = d[(d[col_name] == cond) & (d["protocol"] == proto)][metric].dropna()
+            stats[(cond, proto)] = (float(s.mean()) if len(s) else None, len(s))
+
+    vals = [v for v, _ in stats.values() if v is not None]
+    ymax = max(vals) if vals else 1
+    yt = _ticks(0, ymax * 1.08, 3, zero_based=True)
+    y1 = yt[-1]
+
+    W, H = 720, 300
+    L, R, T, B = 52, 700, 28, 250
+    sy = lambda v: B - v / y1 * (B - T)
+    gw = (R - L) / 3
+    bw, gap = 54, 10
+
+    grid = "".join(
+        f'<line x1="{L}" x2="{R}" y1="{sy(v):.1f}" y2="{sy(v):.1f}" stroke="#e6e6f0" stroke-width="1"/>'
+        f'<text class="tick" x="{L - 12}" y="{sy(v) + 4:.1f}" text-anchor="end">{_fmt(v, 0 if y1 >= 10 else 1)}</text>'
+        for v in yt)
+
+    bars, labels, xl = "", "", ""
+    i = 0
+    for g, cond in enumerate(ORDER):
+        cx = L + gw * (g + 0.5)
+        xl += f'<text class="tick" x="{cx:.1f}" y="{B + 24}" text-anchor="middle">{cond}</text>'
+        nt, nu = stats[(cond, "TCP")][1], stats[(cond, "UDP")][1]
+        xl += f'<text class="tick sub" x="{cx:.1f}" y="{B + 40}" text-anchor="middle">TCP {nt} · UDP {nu}</text>'
+        for k, proto in enumerate(("TCP", "UDP")):
+            v, n = stats[(cond, proto)]
+            x = cx - bw - gap / 2 + k * (bw + gap)
+            cls = "b1" if proto == "TCP" else "b2"
+            delay = 0.45 + i * 0.09
+            if v is None:
+                labels += (f'<text class="nodata" x="{x + bw / 2:.1f}" y="{B - 8}" text-anchor="middle" '
+                           f'style="animation-delay:{delay + .3:.2f}s">no data</text>')
+            else:
+                h = max(B - sy(v), 0.0)
+                bars += (f'<g><rect class="bar {cls}" x="{x:.1f}" y="{B - h:.1f}" width="{bw}" height="{h:.1f}" rx="7" '
+                         f'style="animation-delay:{delay:.2f}s"><title>{proto} · {cond}: {_fmt(v, dec)} {unit} (n={n})</title></rect></g>')
+                labels += (f'<text class="val" x="{x + bw / 2:.1f}" y="{B - h - 8:.1f}" text-anchor="middle" '
+                           f'style="animation-delay:{delay + .35:.2f}s">{_fmt(v, dec)}</text>')
+            i += 1
+
+    css = _BASE_CSS + """
+.card{background:#fff;border:1px solid #ececf6;box-shadow:0 18px 40px -22px rgba(30,20,110,.35)}
+.top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;gap:12px;flex-wrap:wrap}
+.title{font-size:15px;font-weight:600}
+.title span{font-weight:500;color:#a4a4bb;margin-left:10px}
+.legend{display:flex;gap:14px;font-size:12px;color:#6f6f8f}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
+.note{font-size:11px;color:#9a9ab5;margin-top:12px}
+.bar.b1{fill:#4b2ff0}.bar.b2{fill:#a99bfa}
+.val{font-size:12px;font-weight:600;fill:#14142b;font-variant-numeric:tabular-nums}
+.nodata{font-size:10.5px;fill:#b3b3c8}
+.tick.sub{font-size:9.5px;fill:#b3b3c8}
+.bar{transform-box:fill-box;transform-origin:50% 100%}
+/* ---- entrance (plays once, then stays) ---- */
+.card.play{animation:cardRise .9s cubic-bezier(.22,1,.36,1) both}
+@keyframes cardRise{
+  0%{clip-path:inset(86% 0 0 0 round 26px);opacity:0}
+  15%{opacity:1}
+  100%{clip-path:inset(0 0 0 0 round 26px);opacity:1}}
+.card.play .top{animation:fadeUp .6s cubic-bezier(.22,1,.36,1) .3s both}
+.card.play .gridg{animation:fadeIn .6s ease .3s both}
+.card.play .bar{animation:barUp .85s cubic-bezier(.34,1.3,.5,1) both}
+.card.play .val,.card.play .nodata{animation:fadeUp .5s cubic-bezier(.22,1,.36,1) both}
+.card.play .xl{animation:fadeIn .6s ease .9s both}
+.card.play .note{animation:fadeIn .6s ease 1.2s both}
+@keyframes barUp{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+"""
+    body = f"""
+<div class="wrap">
+ <div class="card" id="card">
+  <div class="top">
+   <div class="title">TCP vs UDP<span>{name} ({unit})</span></div>
+   <div class="legend"><span><i style="background:#4b2ff0"></i>TCP</span><span><i style="background:#a99bfa"></i>UDP</span></div>
+  </div>
+  <svg viewBox="0 0 {W} {H + 18}" role="img" aria-label="{name}: TCP vs UDP by congestion level">
+   <g class="gridg">{grid}<line x1="{L}" x2="{R}" y1="{B}" y2="{B}" stroke="#d9d9e8"/></g>
+   {bars}{labels}
+   <g class="xl">{xl}</g>
+  </svg>
+  <div class="note">Bars = mean per detected congestion level. Empty groups have no runs.</div>
+ </div>
+ <button class="replay" id="replay">&#8635; Replay</button>
+</div>"""
+    return f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>{css}</style><noscript><style>.card{{visibility:visible!important}}</style></noscript></head><body>{body}{_REPLAY_JS}</body></html>"
+
+
+if __name__ == "__main__":
+    path = sys.argv[1] if len(sys.argv) > 1 else "results.csv"
+    loc = sys.argv[2] if len(sys.argv) > 2 else "Collage"
+    data = pd.read_csv(path)
+    col = "detected_condition" if "detected_condition" in data.columns else "condition"
+    open("line_card.html", "w", encoding="utf-8").write(line_card(data, col, loc))
+    open("bar_card.html", "w", encoding="utf-8").write(bar_card(data, col))
+    print("Written: line_card.html, bar_card.html")

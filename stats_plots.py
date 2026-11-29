@@ -23,70 +23,96 @@ def ci95(x):
     return stats.t.ppf(0.975, len(x) - 1) * x.std(ddof=1) / np.sqrt(len(x))
 
 def plot_timeline(df, col_name):
+    """Timeline of throughput vs TIME OF DAY (HH:MM), one subplot per location.
+    Works for any number of dates/locations: the date is shown by marker shape,
+    so runs captured on different days no longer stretch the x-axis."""
+    df = df.copy()
     try:
-        # Gabungkan tarikh dan masa, gunakan format='mixed' untuk keserasian
-        df['datetime'] = pd.to_datetime(df['date'].astype(str) + ' ' + df['time'].astype(str), format='mixed', dayfirst=True)
+        df['datetime'] = pd.to_datetime(df['date'].astype(str) + ' ' + df['time'].astype(str),
+                                        format='mixed', dayfirst=True)
     except Exception as e:
         print(f"Ralat membaca masa: {e}")
         return
 
     df = df.sort_values(by='datetime')
-    
-    # --- STANDARDISASI NAMA LOKASI (Penting untuk 4 tempat) ---
+
+    # --- STANDARDISASI NAMA LOKASI ---
     df['location'] = df['location'].astype(str).str.strip()
     df['location'] = df['location'].str.replace('Fskm', 'FSKM', case=False)
     df['location'] = df['location'].str.replace('Collage', 'Collage', case=False)
     df['location'] = df['location'].str.replace('Library', 'Library', case=False)
     df['location'] = df['location'].str.replace('Cafeteria', 'Cafeteria', case=False)
-    
+
+    # Time-of-day on one shared dummy date (the real date is kept in 'day')
+    df['day'] = df['datetime'].dt.normalize()
+    df['tod'] = pd.Timestamp('2000-01-01') + (df['datetime'] - df['day'])
+
     colors = {"Low": "#2ca02c", "Medium": "#ff7f0e", "High": "#d62728"}
-    
-    # Ambil senarai 4 tempat (atau berapa banyak yang ada)
+    marker_cycle = ["o", "s", "^", "D", "v", "P", "X", "*"]
+    all_days = sorted(df['day'].unique())
+    day_marker = {d: marker_cycle[i % len(marker_cycle)] for i, d in enumerate(all_days)}
+
     locations = sorted(df['location'].unique())
     num_locations = len(locations)
-    
-    # Cipta 4 subplot (atau lebih)
-    fig, axes = plt.subplots(num_locations, 1, figsize=(12, 4 * num_locations), sharex=False)
+
+    fig, axes = plt.subplots(num_locations, 1, figsize=(13, 4 * num_locations), sharex=False)
     if num_locations == 1:
         axes = [axes]
-        
+
     for ax, loc in zip(axes, locations):
         loc_df = df[df['location'] == loc]
-        
-        # Plot garisan trend
-        ax.plot(loc_df['datetime'], loc_df['throughput_mbps'], color='gray', linestyle='--', alpha=0.6, zorder=1)
-        
-        for cond in ORDER:
-            cond_data = loc_df[loc_df[col_name] == cond]
-            if not cond_data.empty:
-                ax.scatter(cond_data['datetime'], cond_data['throughput_mbps'], 
-                           color=colors[cond], label=cond, s=120, alpha=1.0, edgecolors='black', zorder=2)
-                
-                # Warnakan blok masa (10 minit)
-                for _, row in cond_data.iterrows():
-                    time_start = row['datetime']
-                    time_end = time_start + pd.Timedelta(minutes=10)
-                    ax.axvspan(time_start, time_end, color=colors[cond], alpha=0.15, lw=0)
+        loc_days = sorted(loc_df['day'].unique())
+
+        for day in loc_days:
+            d_df = loc_df[loc_df['day'] == day].sort_values('tod')
+            # trend line only within the same day (never across days)
+            ax.plot(d_df['tod'], d_df['throughput_mbps'], color='gray',
+                    linestyle='--', alpha=0.6, zorder=1)
+            for cond in ORDER:
+                c_df = d_df[d_df[col_name] == cond]
+                if c_df.empty:
+                    continue
+                ax.scatter(c_df['tod'], c_df['throughput_mbps'], color=colors[cond],
+                           marker=day_marker[day], s=120, alpha=1.0,
+                           edgecolors='black', zorder=2)
+                # colour block for the 10-minute run
+                for _, row in c_df.iterrows():
+                    ax.axvspan(row['tod'], row['tod'] + pd.Timedelta(minutes=10),
+                               color=colors[cond], alpha=0.15, lw=0)
 
         ax.set_title(f"Network Congestion Timeline: {loc}", fontweight='bold', fontsize=12)
         ax.set_ylabel("Throughput (Mbps)", fontweight='bold')
         ax.grid(True, linestyle='--', alpha=0.5)
-        ax.legend(loc='upper right', bbox_to_anchor=(1.1, 1), framealpha=1)
-        
-        # --- FIX PAKSI X (Masa) ---
-        # Paksa format jam:menit, dan papar selang setiap 2 jam sahaja
+
+        # legends: colour = detected condition, shape = capture date
+        cond_handles = [plt.Line2D([], [], marker='o', ls='', color=colors[c],
+                                   markeredgecolor='black', markersize=9, label=c)
+                        for c in ORDER if (loc_df[col_name] == c).any()]
+        day_handles = [plt.Line2D([], [], marker=day_marker[d], ls='', color='#888888',
+                                  markeredgecolor='black', markersize=9,
+                                  label=pd.Timestamp(d).strftime('%d/%m/%Y'))
+                       for d in loc_days]
+        leg1 = ax.legend(handles=cond_handles, title="Condition", loc='upper left',
+                         bbox_to_anchor=(1.01, 1), framealpha=1)
+        ax.add_artist(leg1)
+        ax.legend(handles=day_handles, title="Date", loc='upper left',
+                  bbox_to_anchor=(1.01, 0.5), framealpha=1)
+
+        # x-axis: HH:MM, zoomed to the data (min. 2 h window so one point is still readable)
+        t_min = loc_df['tod'].min() - pd.Timedelta(minutes=30)
+        t_max = loc_df['tod'].max() + pd.Timedelta(minutes=40)
+        if (t_max - t_min) < pd.Timedelta(hours=2):
+            mid = t_min + (t_max - t_min) / 2
+            t_min, t_max = mid - pd.Timedelta(hours=1), mid + pd.Timedelta(hours=1)
+        ax.set_xlim(t_min, t_max)
+        span_h = (t_max - t_min) / pd.Timedelta(hours=1)
+        ax.xaxis.set_major_locator(mdates.HourLocator(interval=1 if span_h <= 7 else 2))
         ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
-        ax.xaxis.set_major_locator(mdates.HourLocator(interval=2))
         plt.setp(ax.xaxis.get_majorticklabels(), rotation=45, ha='right')
-        
-        # Zoom in pada julat masa yang ada data (buang ruang kosong)
-        if not loc_df.empty:
-            min_time = loc_df['datetime'].min() - pd.Timedelta(minutes=30)
-            max_time = loc_df['datetime'].max() + pd.Timedelta(minutes=30)
-            ax.set_xlim(min_time, max_time)
-        
+
     axes[-1].set_xlabel("Time of Day (Hour:Minute)", fontweight='bold')
-    
+
+    os.makedirs("charts", exist_ok=True)
     fig.tight_layout()
     fig.savefig("charts/timeline_congestion_profile.png", dpi=200, bbox_inches='tight')
     plt.close(fig)

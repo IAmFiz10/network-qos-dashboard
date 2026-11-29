@@ -22,10 +22,13 @@ def ci95(x):
         return np.nan
     return stats.t.ppf(0.975, len(x) - 1) * x.std(ddof=1) / np.sqrt(len(x))
 
+# Set to True to show the capture date of each point (marker shape + "Date" legend).
+# False = all runs pooled into one series per location, plotted by time of day.
+SHOW_CAPTURE_DATE = False
+
 def plot_timeline(df, col_name):
     """Timeline of throughput vs TIME OF DAY (HH:MM), one subplot per location.
-    Works for any number of dates/locations: the date is shown by marker shape,
-    so runs captured on different days no longer stretch the x-axis."""
+    Works for any number of dates/locations."""
     df = df.copy()
     try:
         df['datetime'] = pd.to_datetime(df['date'].astype(str) + ' ' + df['time'].astype(str),
@@ -60,46 +63,48 @@ def plot_timeline(df, col_name):
         axes = [axes]
 
     for ax, loc in zip(axes, locations):
-        loc_df = df[df['location'] == loc]
+        loc_df = df[df['location'] == loc].sort_values('tod')
         loc_days = sorted(loc_df['day'].unique())
 
-        for day in loc_days:
-            d_df = loc_df[loc_df['day'] == day].sort_values('tod')
-            # trend line only within the same day (never across days)
-            ax.plot(d_df['tod'], d_df['throughput_mbps'], color='gray',
-                    linestyle='--', alpha=0.6, zorder=1)
+        if SHOW_CAPTURE_DATE:
+            groups = [(day, loc_df[loc_df['day'] == day]) for day in loc_days]
+        else:
+            groups = [(None, loc_df)]          # one pooled series
+
+        for day, g_df in groups:
+            g_df = g_df.sort_values('tod')
+            ax.plot(g_df['tod'], g_df['throughput_mbps'], color='#1f5fbf',
+                    linestyle='-', linewidth=1.4, alpha=0.9, zorder=1)
             for cond in ORDER:
-                c_df = d_df[d_df[col_name] == cond]
+                c_df = g_df[g_df[col_name] == cond]
                 if c_df.empty:
                     continue
-                # older dates: bigger marker at the back; newer dates: smaller, on top,
-                # so points at the same time/value never hide each other
-                k = all_days.index(day)
+                if SHOW_CAPTURE_DATE:
+                    k = all_days.index(day)
+                    mk, sz, zo = day_marker[day], max(50, 190 - 55 * k), 3 + k
+                else:
+                    mk, sz, zo = 'o', 120, 3
                 ax.scatter(c_df['tod'], c_df['throughput_mbps'], color=colors[cond],
-                           marker=day_marker[day], s=max(50, 190 - 55 * k), alpha=0.9,
-                           edgecolors='black', linewidths=1.2, zorder=3 + k)
-                # colour block for the 10-minute run
-                for _, row in c_df.iterrows():
-                    ax.axvspan(row['tod'], row['tod'] + pd.Timedelta(minutes=10),
-                               color=colors[cond], alpha=0.15, lw=0)
+                           marker=mk, s=sz, alpha=0.9, edgecolors='black',
+                           linewidths=1.2, zorder=zo)
 
         ax.set_title(f"Network Congestion Timeline: {loc}", fontweight='bold', fontsize=12)
         ax.set_ylabel("Throughput (Mbps)", fontweight='bold')
-        ax.grid(True, linestyle='--', alpha=0.5)
+        ax.grid(True, linestyle=':', alpha=0.4)
 
-        # legends: colour = detected condition, shape = capture date
         cond_handles = [plt.Line2D([], [], marker='o', ls='', color=colors[c],
                                    markeredgecolor='black', markersize=9, label=c)
                         for c in ORDER if (loc_df[col_name] == c).any()]
-        day_handles = [plt.Line2D([], [], marker=day_marker[d], ls='', color='#888888',
-                                  markeredgecolor='black', markersize=9,
-                                  label=pd.Timestamp(d).strftime('%d/%m/%Y'))
-                       for d in loc_days]
         leg1 = ax.legend(handles=cond_handles, title="Condition", loc='upper left',
                          bbox_to_anchor=(1.01, 1), framealpha=1)
-        ax.add_artist(leg1)
-        ax.legend(handles=day_handles, title="Date", loc='upper left',
-                  bbox_to_anchor=(1.01, 0.5), framealpha=1)
+        if SHOW_CAPTURE_DATE:
+            ax.add_artist(leg1)
+            day_handles = [plt.Line2D([], [], marker=day_marker[d], ls='', color='#888888',
+                                      markeredgecolor='black', markersize=9,
+                                      label=pd.Timestamp(d).strftime('%d/%m/%Y'))
+                           for d in loc_days]
+            ax.legend(handles=day_handles, title="Date", loc='upper left',
+                      bbox_to_anchor=(1.01, 0.5), framealpha=1)
 
         # x-axis: HH:MM, zoomed to the data (min. 2 h window so one point is still readable)
         t_min = loc_df['tod'].min() - pd.Timedelta(minutes=30)
@@ -117,6 +122,10 @@ def plot_timeline(df, col_name):
 
     os.makedirs("charts", exist_ok=True)
     fig.tight_layout()
+    if not SHOW_CAPTURE_DATE:
+        n_days = df['day'].nunique()
+        fig.text(0.5, -0.01, f"Note: runs from all capture dates ({n_days} days) are pooled and plotted by time of day.",
+                 ha='center', va='top', fontsize=9, style='italic')
     fig.savefig("charts/timeline_congestion_profile.png", dpi=200, bbox_inches='tight')
     plt.close(fig)
     print("Done: charts/timeline_congestion_profile.png")

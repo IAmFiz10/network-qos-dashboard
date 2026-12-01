@@ -63,7 +63,7 @@ html, body, [class*="css"], .stApp { font-family:'Inter',sans-serif !important; 
 .topbar .sep { margin:0 10px; opacity:.5; }
 .chip { font:400 11px 'JetBrains Mono',monospace; border:1px solid var(--line); border-radius:8px; padding:6px 12px; background:rgba(255,255,255,.03); }
 .eyebrow { font:400 10px 'JetBrains Mono',monospace; letter-spacing:.2em; color:var(--muted); text-transform:uppercase; }
-.hero h1 { font-size:38px; font-weight:800; letter-spacing:-.02em; margin:8px 0 12px; line-height:1.1; color:#fff; }
+.hero h1 { font-size:28px; font-weight:800; letter-spacing:-.01em; margin:8px 0 12px; line-height:1.2; color:#fff; }
 .hero h1 em { font-style:normal; color:var(--blue); }
 .hero p { color:var(--muted); font-size:15px; line-height:1.6; max-width:680px; margin:0 0 22px; }
 .hero p b.up { color:var(--green); }
@@ -125,7 +125,7 @@ h2, h3 { color:#fff; letter-spacing:-.01em; }
 @media (max-width:640px){
   .block-container { padding:3.2rem .8rem 3rem !important; }
   .topbar { flex-wrap:wrap; gap:8px; font-size:13px; margin-bottom:16px; }
-  .hero h1 { font-size:26px; }
+  .hero h1 { font-size:20px; }
   .hero p { font-size:13.5px; }
   .kpis { grid-template-columns:1fr; gap:12px; }
   .kpi, .panel { padding:16px; }
@@ -478,7 +478,7 @@ udp_n = int((df_main["protocol"] == "UDP").sum()) if n_runs else 0
 st.markdown(
     '<div class="hero">'
     f'<div class="eyebrow">{datetime.now().strftime("%A · %B %d · %Y")}</div>'
-    "<h1>TCP vs UDP, <em>campus network</em></h1>"
+    "<h1>Comparative Performance Analysis of TCP and UDP Protocols <em>Under Diverse Network Traffic Conditions in Higher Education Network Environment</em></h1>"
     f"<p>{n_runs} test runs across {n_locs} campus locations. Average throughput is "
     f'<b class="up">{thr:.2f} Mbps</b> with {jit:.2f} ms jitter, and '
     f"{high_n} runs were flagged as high congestion.</p></div>",

@@ -282,11 +282,13 @@ def load_ping_targets():
   except Exception:
     return {}
 
-def save_ping_target(ssid, host):
+def save_ping_target(ssid, host, loc=""):
   try:
     import json
     t = load_ping_targets()
-    t[ssid] = host
+    t[f"{loc}||{ssid}"] = host
+    if ssid:
+      t[ssid] = host   # fallback: last IP used on this Wi-Fi
     with open(PING_TARGETS, "w", encoding="utf-8") as f:
       json.dump(t, f, indent=2)
   except Exception:
@@ -753,20 +755,29 @@ with tab0:
       wc1.warning("No Wi-Fi detected on this computer. Connect to the Wi-Fi you are testing, then refresh.")
     wc2.button("Refresh Wi-Fi", key="wifi_refresh", **FULL)   # any click re-reads the current network
 
+    lc1, lc2 = st.columns([1, 1])
+    loc_pick = lc1.selectbox("Location", ["Collage", "Library", "Cafeteria", "Other..."], key="ping_loc")
+    if loc_pick == "Other...":
+      loc_name = lc2.text_input("Location name", key="ping_loc_other").strip()
+    else:
+      loc_name = loc_pick
+      lc2.caption("The phone's IP is remembered per location + Wi-Fi, so it refills when you switch location.")
+
     mode = st.radio("Ping target", ["iPerf3 server (phone)", "Router (default gateway)"],
                     horizontal=True, key="ping_mode")
     col_kw = {"vertical_alignment": "bottom"} if _v >= (1, 36) else {}
     pc1, pc2, pc3 = st.columns([2, 1, 1.3], **col_kw)
     if mode.startswith("iPerf3"):
-      remembered = load_ping_targets().get(wifi["ssid"], "") if wifi["ssid"] else ""
+      _t = load_ping_targets()
+      remembered = _t.get(f"{loc_name}||{wifi['ssid']}", "") or (_t.get(wifi["ssid"], "") if wifi["ssid"] else "")
       default_ip = remembered or latest_iperf_host()
       # key includes the Wi-Fi name, so the box refills when you move to another Wi-Fi
-      ping_host = pc1.text_input("iPerf3 server IP (phone)", value=default_ip, key=f"ping_host::{wifi['ssid']}",
-                                 help="Open the iPerf3 app on the phone: it shows its IP on this Wi-Fi.")
-      if ping_host and wifi["local_ip"] and ping_host.strip().split(".")[:3] != wifi["local_ip"].split(".")[:3]:
+      ping_host = pc1.text_input("iPerf3 server IP (phone)", value=default_ip, key=f"ping_host::{loc_name}::{wifi['ssid']}",
+                                 help="Open the iPerf3 app on the phone: it shows its IP on this Wi-Fi. It can differ at each location.")
+      if ping_host and wifi["local_ip"] and ping_host.strip().split(".")[:2] != wifi["local_ip"].split(".")[:2]:
         st.warning(
-            f"{ping_host} is not in your current network ({wifi['local_ip']}). The phone's IP changes with the Wi-Fi:"
-            " check the IP shown in the iPerf3 app."
+            f"{ping_host} looks like a different network from this computer ({wifi['local_ip']}). The phone's IP changes with the Wi-Fi:"
+            " check the IP shown in the iPerf3 app (campus networks are large, so only the first two numbers are compared)."
         )
     else:
       ping_host = pc1.text_input("Router IP", value=wifi["gateway"], key=f"ping_gw::{wifi['ssid']}", disabled=True)
@@ -779,7 +790,9 @@ with tab0:
 
     if ping_go:
       host = (ping_host or "").strip()
-      if not host:
+      if not loc_name:
+        st.error("Enter the location name first.")
+      elif not host:
         st.error("Enter the iPerf3 server IP first.")
       elif not re.fullmatch(r"[A-Za-z0-9.\-]{1,253}", host):
         st.error("Enter a valid IP address or host name.")
@@ -794,15 +807,15 @@ with tab0:
           now = datetime.now()
           row = {
               "Date": now.strftime("%d/%m/%Y"), "Time": now.strftime("%H:%M:%S"),
-              "Wi-Fi": wifi_now["ssid"] or "-", "Signal": wifi_now["signal"] or "-",
+              "Location": loc_name, "Wi-Fi": wifi_now["ssid"] or "-", "Signal": wifi_now["signal"] or "-",
               "Target": "phone" if mode.startswith("iPerf3") else "router", "Server": host,
               "Pings": r["sent"], "Replies": r["replies"], "Loss (%)": r["loss_pct"],
               "Min (ms)": round(r["min"], 1), "Avg (ms)": round(r["avg"], 1),
               "Max (ms)": round(r["max"], 1), "Std (ms)": round(r["std"], 1),
           }
           st.session_state["ping_history"].append(row)
-          if mode.startswith("iPerf3") and wifi_now["ssid"]:
-            save_ping_target(wifi_now["ssid"], host)
+          if mode.startswith("iPerf3"):
+            save_ping_target(wifi_now["ssid"], host, loc_name)
           try:  # keep a permanent record next to the dashboard (useful as evidence)
             new_row = pd.DataFrame([row])
             if os.path.exists(PING_LOG):
@@ -814,6 +827,20 @@ with tab0:
           st.error(str(e))
         finally:
           bar.empty()
+
+    # latest ping per location (from the saved log, so it survives restarts)
+    try:
+      if os.path.exists(PING_LOG):
+        _log = pd.read_csv(PING_LOG)
+        if "Location" not in _log.columns:
+          _log.insert(2, "Location", "-")
+        _log = _log[_log["Target"] == "phone"]
+        if len(_log):
+          _last = _log.groupby("Location", sort=False).tail(1)[["Location", "Date", "Time", "Wi-Fi", "Server", "Pings", "Avg (ms)", "Std (ms)", "Loss (%)"]]
+          with st.expander("Latest latency per location (use the matching value for each location)"):
+            st.dataframe(_last, hide_index=True, **FULL)
+    except Exception:
+      pass
 
     hist = st.session_state["ping_history"]
     if hist:
@@ -833,7 +860,7 @@ with tab0:
       if last["Loss (%)"] > 0:
         st.warning(f"{last['Loss (%)']}% of the pings got no reply, so the Wi-Fi was unstable during this test.")
       st.caption(
-          f"Measured {last['Date']} {last['Time']} on Wi-Fi '{last['Wi-Fi']}' to {last['Server']}. This is a reference value"
+          f"Measured {last['Date']} {last['Time']} at {last['Location']} on Wi-Fi '{last['Wi-Fi']}' to {last['Server']}. This is a reference value"
           " measured after the capture, not a per-run measurement. State this in the report. All tests are also saved in ping_log.csv."
       )
       st.dataframe(pd.DataFrame(hist), hide_index=True, **FULL)

@@ -2,6 +2,7 @@ import base64
 import csv
 from datetime import datetime
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -224,6 +225,120 @@ def show_html(html, height):
     st.iframe(html, height="content")
   else:
     components.html(html, height=height)
+
+# ------------------------------------------------------------------------------
+# Ping average (used as --latency-ms for UDP runs, because iperf3 UDP has no latency)
+# ------------------------------------------------------------------------------
+PING_TIME = re.compile(r"time\s*[=<]\s*(\d+(?:\.\d+)?)\s*ms", re.I)   # "time=63ms" / "time<1ms" / "time=5.2 ms"
+PING_FAIL = re.compile(r"timed out|unreachable|no answer|general failure|transmit failed", re.I)
+PING_LOG = "ping_log.csv"
+
+PING_TARGETS = "ping_targets.json"   # remembers the iPerf3 server IP used on each Wi-Fi
+
+def parse_netsh(text):
+  """Wi-Fi details from `netsh wlan show interfaces` (Windows, English output)."""
+  def grab(key):
+    m = re.search(rf"^\s*{key}\s*:\s*(.+?)\s*$", text, re.M | re.I)
+    return m.group(1) if m else ""
+  return {"ssid": grab("SSID"), "signal": grab("Signal"), "radio": grab("Radio type"), "band": grab("Band")}
+
+def parse_route(text):
+  """Default gateway + own IP from `route print -4 0.0.0.0` (numbers only, any Windows language)."""
+  best = None
+  for m in re.finditer(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+)", text, re.M):
+    gw, ip, metric = m.group(1), m.group(2), int(m.group(3))
+    if best is None or metric < best[2]:
+      best = (gw, ip, metric)
+  return {"gateway": best[0], "local_ip": best[1]} if best else {}
+
+def get_wifi_info():
+  """What network is this computer on right now? Never raises."""
+  info = {"ssid": "", "signal": "", "radio": "", "band": "", "gateway": "", "local_ip": ""}
+  try:
+    if os.name == "nt":
+      kw = dict(capture_output=True, text=True, errors="ignore", timeout=6, creationflags=subprocess.CREATE_NO_WINDOW)
+      info.update(parse_netsh(subprocess.run(["netsh", "wlan", "show", "interfaces"], **kw).stdout))
+      info.update(parse_route(subprocess.run(["route", "print", "-4", "0.0.0.0"], **kw).stdout))
+    else:  # Linux best effort
+      kw = dict(capture_output=True, text=True, errors="ignore", timeout=6)
+      if shutil.which("nmcli"):
+        out = subprocess.run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"], **kw).stdout
+        m = re.search(r"^yes:(.+)$", out, re.M)
+        info["ssid"] = m.group(1) if m else ""
+      if shutil.which("ip"):
+        out = subprocess.run(["ip", "route", "get", "1.1.1.1"], **kw).stdout
+        m = re.search(r"via (\d+\.\d+\.\d+\.\d+).* src (\d+\.\d+\.\d+\.\d+)", out)
+        if m:
+          info["gateway"], info["local_ip"] = m.group(1), m.group(2)
+  except Exception:
+    pass
+  return info
+
+def load_ping_targets():
+  try:
+    import json
+    with open(PING_TARGETS, encoding="utf-8") as f:
+      return json.load(f)
+  except Exception:
+    return {}
+
+def save_ping_target(ssid, host):
+  try:
+    import json
+    t = load_ping_targets()
+    t[ssid] = host
+    with open(PING_TARGETS, "w", encoding="utf-8") as f:
+      json.dump(t, f, indent=2)
+  except Exception:
+    pass
+
+def latest_iperf_host():
+  """iPerf3 server IP from the newest captures/*_iperf3.txt log (if any)."""
+  try:
+    import glob
+    files = sorted(glob.glob(os.path.join("captures", "*_iperf3.txt")), key=os.path.getmtime)
+    if files:
+      with open(files[-1], encoding="utf-8", errors="ignore") as f:
+        m = re.search(r"Connecting to host (\d+\.\d+\.\d+\.\d+)", f.read(4000))
+        return m.group(1) if m else ""
+  except Exception:
+    pass
+  return ""
+
+def run_ping(host, count, on_progress=None):
+  """Ping host `count` times (1 per second). Returns a dict of statistics in ms."""
+  if os.name == "nt":
+    cmd = ["ping", "-n", str(count), "-w", "1000", host]
+    flags = subprocess.CREATE_NO_WINDOW
+  else:
+    cmd = ["ping", "-c", str(count), "-W", "1", host]
+    flags = 0
+  proc = subprocess.Popen(
+      cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+      text=True, errors="ignore", creationflags=flags,
+  )
+  times, seen = [], 0
+  try:
+    for line in proc.stdout:
+      m = PING_TIME.search(line)
+      if m and "ttl" in line.lower():
+        times.append(float(m.group(1)))
+        seen += 1
+      elif PING_FAIL.search(line):
+        seen += 1
+      if on_progress:
+        on_progress(min(seen / count, 1.0))
+    proc.wait(timeout=30)
+  finally:
+    if proc.poll() is None:
+      proc.kill()
+  if not times:
+    raise RuntimeError(f"No reply from {host}. Check the IP, that the phone is in iPerf3 server mode and on the same Wi-Fi.")
+  return {
+      "sent": count, "replies": len(times), "loss_pct": round(100 * (count - len(times)) / count, 1),
+      "min": min(times), "avg": statistics.mean(times), "max": max(times),
+      "std": statistics.stdev(times) if len(times) > 1 else 0.0,
+  }
 
 # Local = tshark available (Wireshark installed). Cloud deployments hide capture tools.
 IS_LOCAL = shutil.which("tshark") is not None
@@ -617,6 +732,115 @@ with tab0:
           data=bat.encode("utf-8"),
           file_name="open_fyp_tools.bat",
           mime="application/octet-stream",
+      )
+
+    # ---- UDP latency = ping average to the iPerf3 server (on the Wi-Fi in use right now) ----
+    st.subheader("UDP latency (ping average)")
+    st.caption(
+        "iperf3 UDP does not report latency, so measure it with ping to the iPerf3 server"
+        " (the phone). Run it right after a capture, on the same Wi-Fi, and use the average as"
+        " --latency-ms in pcap_metrics.py. Use 60 pings or more: short tests vary a lot on campus Wi-Fi."
+    )
+    wifi = get_wifi_info()
+    wc1, wc2 = st.columns([5, 1], **({"vertical_alignment": "center"} if _v >= (1, 36) else {}))
+    if wifi["ssid"]:
+      extra = " · ".join(x for x in (f"{wifi['radio']} {wifi['band']}".strip(), f"signal {wifi['signal']}" if wifi["signal"] else "") if x)
+      wc1.info(
+          f"Wi-Fi in use now: **{wifi['ssid']}**" + (f" ({extra})" if extra else "")
+          + f" · your IP `{wifi['local_ip'] or '-'}` · router `{wifi['gateway'] or '-'}`"
+      )
+    else:
+      wc1.warning("No Wi-Fi detected on this computer. Connect to the Wi-Fi you are testing, then refresh.")
+    wc2.button("Refresh Wi-Fi", key="wifi_refresh", **FULL)   # any click re-reads the current network
+
+    mode = st.radio("Ping target", ["iPerf3 server (phone)", "Router (default gateway)"],
+                    horizontal=True, key="ping_mode")
+    col_kw = {"vertical_alignment": "bottom"} if _v >= (1, 36) else {}
+    pc1, pc2, pc3 = st.columns([2, 1, 1.3], **col_kw)
+    if mode.startswith("iPerf3"):
+      remembered = load_ping_targets().get(wifi["ssid"], "") if wifi["ssid"] else ""
+      default_ip = remembered or latest_iperf_host()
+      # key includes the Wi-Fi name, so the box refills when you move to another Wi-Fi
+      ping_host = pc1.text_input("iPerf3 server IP (phone)", value=default_ip, key=f"ping_host::{wifi['ssid']}",
+                                 help="Open the iPerf3 app on the phone: it shows its IP on this Wi-Fi.")
+      if ping_host and wifi["local_ip"] and ping_host.strip().split(".")[:3] != wifi["local_ip"].split(".")[:3]:
+        st.warning(
+            f"{ping_host} is not in your current network ({wifi['local_ip']}). The phone's IP changes with the Wi-Fi:"
+            " check the IP shown in the iPerf3 app."
+        )
+    else:
+      ping_host = pc1.text_input("Router IP", value=wifi["gateway"], key=f"ping_gw::{wifi['ssid']}", disabled=True)
+      st.caption("A router ping only measures laptop to router. For UDP latency the phone (iPerf3 server) is the correct target.")
+    ping_n = pc2.number_input("Pings", min_value=10, max_value=300, value=60, step=10, key="ping_n")
+    ping_go = pc3.button("Run ping test", type="primary", key="ping_go", **FULL)
+
+    if "ping_history" not in st.session_state:
+      st.session_state["ping_history"] = []
+
+    if ping_go:
+      host = (ping_host or "").strip()
+      if not host:
+        st.error("Enter the iPerf3 server IP first.")
+      elif not re.fullmatch(r"[A-Za-z0-9.\-]{1,253}", host):
+        st.error("Enter a valid IP address or host name.")
+      elif shutil.which("ping") is None:
+        st.error("The 'ping' command is not available on this machine.")
+      else:
+        wifi_now = get_wifi_info()   # re-read: record the network used at the moment of the test
+        bar = st.progress(0.0, text=f"Pinging {host} ...")
+        try:
+          r = run_ping(host, int(ping_n),
+                       lambda f: bar.progress(f, text=f"Pinging {host} ... {int(f * 100)}%"))
+          now = datetime.now()
+          row = {
+              "Date": now.strftime("%d/%m/%Y"), "Time": now.strftime("%H:%M:%S"),
+              "Wi-Fi": wifi_now["ssid"] or "-", "Signal": wifi_now["signal"] or "-",
+              "Target": "phone" if mode.startswith("iPerf3") else "router", "Server": host,
+              "Pings": r["sent"], "Replies": r["replies"], "Loss (%)": r["loss_pct"],
+              "Min (ms)": round(r["min"], 1), "Avg (ms)": round(r["avg"], 1),
+              "Max (ms)": round(r["max"], 1), "Std (ms)": round(r["std"], 1),
+          }
+          st.session_state["ping_history"].append(row)
+          if mode.startswith("iPerf3") and wifi_now["ssid"]:
+            save_ping_target(wifi_now["ssid"], host)
+          try:  # keep a permanent record next to the dashboard (useful as evidence)
+            new_row = pd.DataFrame([row])
+            if os.path.exists(PING_LOG):
+              new_row = pd.concat([pd.read_csv(PING_LOG), new_row], ignore_index=True)
+            new_row.to_csv(PING_LOG, index=False)
+          except Exception:
+            pass
+        except Exception as e:
+          st.error(str(e))
+        finally:
+          bar.empty()
+
+    hist = st.session_state["ping_history"]
+    if hist:
+      last = hist[-1]
+      pm1, pm2, pm3, pm4, pm5 = st.columns(5)
+      pm1.metric("Average", f"{last['Avg (ms)']} ms")
+      pm2.metric("Min", f"{last['Min (ms)']} ms")
+      pm3.metric("Max", f"{last['Max (ms)']} ms")
+      pm4.metric("Std dev", f"{last['Std (ms)']} ms")
+      pm5.metric("Packet loss", f"{last['Loss (%)']} %")
+      st.markdown("Use this value for UDP runs (copy into the command):")
+      st.code(f"--latency-ms {last['Avg (ms)']}", language="text")
+      if last["Target"] == "router":
+        st.warning("This is a router ping. Use the phone (iPerf3 server) as the target for UDP latency.")
+      if last["Pings"] < 60:
+        st.warning("Fewer than 60 pings: the average may not be stable. Run again with 60 or more.")
+      if last["Loss (%)"] > 0:
+        st.warning(f"{last['Loss (%)']}% of the pings got no reply, so the Wi-Fi was unstable during this test.")
+      st.caption(
+          f"Measured {last['Date']} {last['Time']} on Wi-Fi '{last['Wi-Fi']}' to {last['Server']}. This is a reference value"
+          " measured after the capture, not a per-run measurement. State this in the report. All tests are also saved in ping_log.csv."
+      )
+      st.dataframe(pd.DataFrame(hist), hide_index=True, **FULL)
+      st.download_button(
+          "Download ping log (ping_log.csv)",
+          data=pd.DataFrame(hist).to_csv(index=False).encode("utf-8"),
+          file_name="ping_log.csv", mime="text/csv", key="ping_dl",
       )
 
 with tab1:

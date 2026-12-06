@@ -454,6 +454,13 @@ if df_main is not None:
   if "protocol" in df_main.columns:
     df_main["protocol"] = df_main["protocol"].astype(str).str.upper()
 
+MIN_DURATION_S = 600   # report rule: runs shorter than 600 s are incomplete and excluded
+n_excluded = 0
+if df_main is not None and "duration_sec" in df_main.columns:
+  _ok = pd.to_numeric(df_main["duration_sec"], errors="coerce") >= MIN_DURATION_S
+  n_excluded = int((~_ok).sum())
+  df_main = df_main[_ok].reset_index(drop=True)
+
 n_runs = len(df_main) if df_main is not None else 0
 thr = df_main["throughput_mbps"].mean() if n_runs else 0.0
 jit = df_main["jitter_ms"].mean() if n_runs else 0.0
@@ -479,7 +486,9 @@ st.markdown(
     '<div class="hero">'
     f'<div class="eyebrow">{datetime.now().strftime("%A · %B %d · %Y")}</div>'
     "<h1>Comparative Performance of TCP and UDP <em>Across Locations and Times in a Higher Education Network</em></h1>"
-    f"<p>{n_runs} test runs across {n_locs} campus locations. Average throughput is "
+    f"<p>{n_runs} valid test runs across {n_locs} campus locations"
+    + (f" ({n_excluded} incomplete run excluded)" if n_excluded == 1 else (f" ({n_excluded} incomplete runs excluded)" if n_excluded else ""))
+    + f". Average throughput is "
     f'<b class="up">{thr:.2f} Mbps</b> with {jit:.2f} ms jitter, and '
     f"{high_n} runs were flagged as high congestion.</p></div>",
     unsafe_allow_html=True,
@@ -577,28 +586,28 @@ SCHEDULE = [
 ]
 
 def schedule_df():
-  """Schedule table; Detected condition & runs logged are filled from results.csv by file name."""
+  """What was actually captured: one row per date + location + protocol, read from results.csv."""
+  if not os.path.exists("results.csv"):
+    return pd.DataFrame()
+  res = pd.read_csv("results.csv")
+  need = {"date", "time", "location", "protocol"}
+  if not need.issubset(res.columns):
+    return pd.DataFrame()
+  ccol = "detected_condition" if "detected_condition" in res.columns else "condition"
+  res["protocol"] = res["protocol"].astype(str).str.upper()
+  res["_d"] = pd.to_datetime(res["date"], format="%d/%m/%Y", errors="coerce")
   rows = []
-  res = pd.read_csv("results.csv") if os.path.exists("results.csv") else None
-  ccol = None
-  if res is not None:
-    ccol = "detected_condition" if "detected_condition" in res.columns else "condition"
-  for window, loc, sched, proto, naming in SCHEDULE:
-    prefix = (naming.split("_Run")[0] + "_Run").lower()
-    detected, logged = "(Auto-Detect)", "-"
-    if res is not None and "file" in res.columns and ccol in res.columns:
-      m = res[res["file"].astype(str).str.lower().str.contains(prefix, regex=False)]
-      if len(m):
-        detected = str(m[ccol].astype(str).str.title().mode().iloc[0])
-        logged = f"{len(m)}/5"
-      else:
-        logged = "0/5"
+  for (d, loc, proto), g in res.groupby(["date", "location", "protocol"], sort=False):
+    t = sorted(g["time"].astype(str))
     rows.append({
-        "Time Window": window, "Location": loc, "Scheduled": sched,
-        "Detected": detected, "Protocol": proto, "Task": "5 Runs",
-        "Runs Logged": logged, "File Naming (Example)": naming,
+        "_d": g["_d"].iloc[0], "_t": t[0],
+        "Date": d, "Location": loc, "Protocol": proto,
+        "Time (first - last run)": t[0] if len(t) == 1 else f"{t[0]} - {t[-1]}",
+        "Runs logged": len(g),
+        "Detected condition": str(g[ccol].astype(str).str.title().mode().iloc[0]) if ccol in g.columns else "-",
     })
-  return pd.DataFrame(rows)
+  out = pd.DataFrame(rows).sort_values(["_d", "_t", "Protocol"]).drop(columns=["_d", "_t"])
+  return out.reset_index(drop=True)
 
 def default_fyp_folder():
   home = os.path.expanduser("~")
@@ -640,14 +649,14 @@ with tab0:
       "<li>Access point and campus router</li><li>Both nodes connect over Wi-Fi</li>"
       "<li>Laptop on 802.11ac</li></ul></div>"
       '<div class="kpi"><div class="tag">Client node</div><h4>Windows 11 laptop</h4><ul>'
-      "<li>Wireshark captures traffic</li><li>iPerf3 CLI generates TCP/UDP load</li>"
-      "<li>Python runs analysis</li><li>Output: .pcapng files</li></ul></div>"
+      "<li><code>capture_runs.py</code> runs each test</li><li>iPerf3 CLI generates TCP/UDP load</li>"
+      "<li>dumpcap records the traffic; ping measures latency</li><li>Output: .pcapng + ping average</li></ul></div>"
       '<div class="kpi"><div class="tag">Server node</div><h4>Android phone</h4><ul>'
       "<li>iPerf3 app as server</li><li>TCP/UDP receiver</li>"
-      "<li>Reports jitter and loss</li><li>Output: screen data</li></ul></div>"
+      "<li>Shows UDP jitter and loss on screen</li><li>Output: screen data (entered manually)</li></ul></div>"
       '<div class="kpi"><div class="tag">Outputs</div><h4>Data processing</h4><ul>'
-      "<li>results.csv: final metrics table</li><li>summary.csv &amp; ttest.csv</li>"
-      "<li>Statistical charts (plots)</li></ul></div>"
+      "<li><code>pcap_metrics.py</code>: metrics + Low/Medium/High</li><li>results.csv: final metrics table</li>"
+      "<li><code>stats_plots.py</code>: Welch t-test, summary.csv, charts</li></ul></div>"
       "</div>",
       unsafe_allow_html=True,
   )
@@ -656,7 +665,7 @@ with tab0:
       '<div class="panel"><div class="head"><div><div class="eyebrow">Pipeline</div>'
       "<h3>How a test becomes a chart</h3></div></div>"
       '<ol class="steps">'
-      "<li>Run iPerf3 on the laptop against the Android server while Wireshark records a .pcapng.</li>"
+      "<li>Run <code>capture_runs.py</code>: iPerf3 on the laptop sends TCP/UDP to the Android server while dumpcap records a .pcapng.</li>"
       "<li>Read jitter and packet loss from the iPerf3 app screen and keep them as manual input.</li>"
       "<li><code>pcap_metrics.py</code> combines the capture and the manual input into one row of metrics.</li>"
       "<li>The row is appended to <code>results.csv</code>.</li>"
@@ -665,13 +674,17 @@ with tab0:
       unsafe_allow_html=True,
   )
 
-  st.subheader("Data collection schedule")
+  st.subheader("Data collection summary")
   st.caption(
-      "Table 1: Time window, location, network condition, protocol and file naming for each"
-      " test session. 'Detected' and 'Runs Logged' are filled from results.csv when its"
-      " 'file' column matches the naming pattern."
+      "Table 1: Runs actually captured per date, location and protocol, read from results.csv"
+      " (it updates when new data is uploaded)."
   )
-  st.dataframe(schedule_df(), hide_index=True, **FULL)
+  _sch = schedule_df()
+  st.dataframe(_sch, hide_index=True, **FULL)
+  _have = set(_sch["Location"].astype(str)) if len(_sch) else set()
+  _todo = [l for l in ("Collage", "Library", "Cafeteria") if l not in _have]
+  if _todo:
+    st.caption("Not captured yet: " + ", ".join(_todo) + ".")
 
   if ADMIN:  # admin only; visitors do not see this section
     st.subheader("Quick launch")

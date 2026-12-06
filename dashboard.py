@@ -567,7 +567,7 @@ tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # Planned data collection schedule (reference only)
 # ------------------------------------------------------------------------------
 # Same four time slots at every location, so locations can be compared fairly.
-# One phone and laptop cannot be in three places at once, so each location is tested in the same slots on a different day.
+# One phone and laptop cannot be in three places at once, so each location is done on its own day: all four slots, morning to evening.
 SLOTS = [  # (TCP window, UDP window, scheduled condition, label used in the file name)
     ("9:50 AM - 10:40 AM", "10:40 AM - 11:30 AM", "High", "High"),
     ("12:30 PM - 1:20 PM", "1:20 PM - 2:10 PM", "Medium", "Med"),
@@ -576,8 +576,8 @@ SLOTS = [  # (TCP window, UDP window, scheduled condition, label used in the fil
 ]
 SCHEDULE = [
     (tcp_w if proto == "TCP" else udp_w, loc, cond, proto, f"{proto}_{loc}_{tag}_Run1 - 5")
+    for loc in ("Library", "Cafeteria", "Collage")   # one location per day, all four slots (morning to evening)
     for tcp_w, udp_w, cond, tag in SLOTS
-    for loc in ("Library", "Cafeteria", "Collage")
     for proto in ("TCP", "UDP")
 ]
 
@@ -658,7 +658,7 @@ with tab0:
   st.subheader("Planned data collection schedule")
   st.caption(
       "Table 1: Planned time window, location, scheduled network condition, protocol and file naming"
-      " for each test session (reference). Every location uses the same four time slots, each location on its own day. 'Detected' is decided automatically by pcap_metrics.py for each run"
+      " for each test session (reference). Every location uses the same four time slots; each location is tested on its own day, from morning to evening. 'Detected' is decided automatically by pcap_metrics.py for each run"
       " (see 'Master & split datasets')."
   )
   st.dataframe(schedule_df(), hide_index=True, **FULL)

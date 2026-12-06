@@ -19,8 +19,8 @@ except Exception:
   ac = None  # file missing -> the dashboard falls back to the static PNG charts
 
 TITLE = (
-    "Comparative Performance Analysis of TCP and UDP Protocols Under Diverse"
-    " Network Traffic Conditions in Higher Education Network Environment"
+    "Comparative Performance of TCP and UDP Across Locations and Times"
+    " in a Higher Education Network"
 )
 st.set_page_config(page_title=TITLE, page_icon="🌐", layout="wide")
 
@@ -478,7 +478,7 @@ udp_n = int((df_main["protocol"] == "UDP").sum()) if n_runs else 0
 st.markdown(
     '<div class="hero">'
     f'<div class="eyebrow">{datetime.now().strftime("%A · %B %d · %Y")}</div>'
-    "<h1>Comparative Performance Analysis of TCP and UDP Protocols <em>Under Diverse Network Traffic Conditions in Higher Education Network Environment</em></h1>"
+    "<h1>Comparative Performance of TCP and UDP <em>Across Locations and Times in a Higher Education Network</em></h1>"
     f"<p>{n_runs} test runs across {n_locs} campus locations. Average throughput is "
     f'<b class="up">{thr:.2f} Mbps</b> with {jit:.2f} ms jitter, and '
     f"{high_n} runs were flagged as high congestion.</p></div>",

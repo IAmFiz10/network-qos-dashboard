@@ -566,55 +566,29 @@ tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # ------------------------------------------------------------------------------
 # Planned data collection schedule (reference only)
 # ------------------------------------------------------------------------------
+# Same four time slots at every location, so locations can be compared fairly.
+# One phone and laptop cannot be in three places at once, so each location is tested in the same slots on a different day.
+SLOTS = [  # (TCP window, UDP window, scheduled condition, label used in the file name)
+    ("9:50 AM - 10:40 AM", "10:40 AM - 11:30 AM", "High", "High"),
+    ("12:30 PM - 1:20 PM", "1:20 PM - 2:10 PM", "Medium", "Med"),
+    ("3:10 PM - 4:00 PM", "4:00 PM - 4:50 PM", "High", "High2"),
+    ("5:00 PM - 5:50 PM", "5:50 PM - 6:40 PM", "Low", "Low"),
+]
 SCHEDULE = [
-    ("9:50 AM - 10:40 AM", "Library", "High", "TCP", "TCP_Library_High_Run1 - 5"),
-    ("10:40 AM - 11:30 AM", "Library", "High", "UDP", "UDP_Library_High_Run1 - 5"),
-    ("11:40 AM - 12:30 PM", "Cafeteria", "High", "TCP", "TCP_Cafeteria_High_Run1 - 5"),
-    ("12:30 PM - 1:20 PM", "Cafeteria", "Medium", "UDP", "UDP_Cafeteria_Med_Run1 - 5"),
-    ("1:20 PM - 2:10 PM", "Collage", "Medium", "TCP", "TCP_Collage_Med_Run1 - 5"),
-    ("2:10 PM - 3:00 PM", "Collage", "High", "UDP", "UDP_Collage_High_Run1 - 5"),
-    ("5:00 PM - 5:50 PM", "Library", "Low", "TCP", "TCP_Library_Low_Run1 - 5"),
-    ("5:50 PM - 6:40 PM", "Library", "Low", "UDP", "UDP_Library_Low_Run1 - 5"),
-    ("5:00 PM - 5:50 PM", "Cafeteria", "Low", "TCP", "TCP_Cafeteria_Low_Run1 - 5"),
-    ("5:50 PM - 6:40 PM", "Cafeteria", "Low", "UDP", "UDP_Cafeteria_Low_Run1 - 5"),
-    ("5:00 PM - 5:50 PM", "Collage", "Low", "TCP", "TCP_Collage_Low_Run1 - 5"),
-    ("5:50 PM - 6:40 PM", "Collage", "Low", "UDP", "UDP_Collage_Low_Run1 - 5"),
+    (tcp_w if proto == "TCP" else udp_w, loc, cond, proto, f"{proto}_{loc}_{tag}_Run1 - 5")
+    for tcp_w, udp_w, cond, tag in SLOTS
+    for loc in ("Library", "Cafeteria", "Collage")
+    for proto in ("TCP", "UDP")
 ]
 
-def _mins(txt):
-  """'9:50 AM' -> minutes since midnight."""
-  d = datetime.strptime(txt.strip(), "%I:%M %p")
-  return d.hour * 60 + d.minute
-
 def schedule_df():
-  """Planned schedule. 'Detected' = most common detected condition of the runs at the same location and
-  protocol whose capture time falls inside the row's window (all dates pooled); '(Auto-Detect)' if none yet."""
-  res = pd.read_csv("results.csv") if os.path.exists("results.csv") else None
-  ccol = None
-  if res is not None and {"location", "protocol", "time"}.issubset(res.columns):
-    ccol = "detected_condition" if "detected_condition" in res.columns else "condition"
-    res = res.copy()
-    res["protocol"] = res["protocol"].astype(str).str.upper()
-    res["location"] = res["location"].astype(str).str.strip()
-    res["_m"] = res["time"].astype(str).map(lambda t: int(t.split(":")[0]) * 60 + int(t.split(":")[1]) if ":" in t else -1)
-    if "duration_sec" in res.columns:   # incomplete runs are not counted
-      res = res[pd.to_numeric(res["duration_sec"], errors="coerce") >= MIN_DURATION_S]
-  else:
-    res = None
-  rows = []
-  for window, loc, sched, proto, naming in SCHEDULE:
-    detected = "(Auto-Detect)"
-    if res is not None and ccol in res.columns:
-      t0, t1 = (_mins(x) for x in window.split(" - "))
-      m = res[(res["location"] == loc) & (res["protocol"] == proto) & (res["_m"] >= t0) & (res["_m"] <= t1)]
-      if len(m):
-        detected = str(m[ccol].astype(str).str.title().mode().iloc[0])
-    rows.append({
-        "Time Window": window, "Location": loc, "Scheduled": sched,
-        "Detected": detected, "Protocol": proto, "Task": "5 Runs",
-        "File Naming (Example)": naming,
-    })
-  return pd.DataFrame(rows)
+  """Planned schedule (reference). 'Detected' stays '(Auto-Detect)': the real condition of each run is
+  detected automatically by pcap_metrics.py and is in the 'Master & split datasets' tab."""
+  return pd.DataFrame(
+      [{"Time Window": w, "Location": l, "Scheduled": c, "Detected": "(Auto-Detect)",
+        "Protocol": p, "Task": "5 Runs", "File Naming (Example)": n}
+       for w, l, c, p, n in SCHEDULE]
+  )
 
 def default_fyp_folder():
   home = os.path.expanduser("~")
@@ -684,8 +658,8 @@ with tab0:
   st.subheader("Planned data collection schedule")
   st.caption(
       "Table 1: Planned time window, location, scheduled network condition, protocol and file naming"
-      " for each test session (reference). 'Detected' is filled from results.csv for runs captured inside"
-      " the window; all captured runs are in 'Master & split datasets'."
+      " for each test session (reference). Every location uses the same four time slots, each location on its own day. 'Detected' is decided automatically by pcap_metrics.py for each run"
+      " (see 'Master & split datasets')."
   )
   st.dataframe(schedule_df(), hide_index=True, **FULL)
 

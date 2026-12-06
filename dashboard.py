@@ -567,16 +567,12 @@ tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # Data collection schedule (Table 1 of the report)
 # ------------------------------------------------------------------------------
 SCHEDULE = [
-    ("8:00 AM - 8:50 AM", "FSKM", "High", "TCP", "TCP_FSKM_High_Run1 - 5"),
-    ("8:50 AM - 9:40 AM", "FSKM", "High", "UDP", "UDP_FSKM_High_Run1 - 5"),
     ("9:50 AM - 10:40 AM", "Library", "High", "TCP", "TCP_Library_High_Run1 - 5"),
     ("10:40 AM - 11:30 AM", "Library", "High", "UDP", "UDP_Library_High_Run1 - 5"),
     ("11:40 AM - 12:30 PM", "Cafeteria", "High", "TCP", "TCP_Cafeteria_High_Run1 - 5"),
     ("12:30 PM - 1:20 PM", "Cafeteria", "Medium", "UDP", "UDP_Cafeteria_Med_Run1 - 5"),
     ("1:20 PM - 2:10 PM", "Collage", "Medium", "TCP", "TCP_Collage_Med_Run1 - 5"),
     ("2:10 PM - 3:00 PM", "Collage", "High", "UDP", "UDP_Collage_High_Run1 - 5"),
-    ("3:10 PM - 4:00 PM", "FSKM", "High", "TCP", "TCP_FSKM_High2_Run1 - 5"),
-    ("4:00 PM - 4:50 PM", "FSKM", "High", "UDP", "UDP_FSKM_High2_Run1 - 5"),
     ("5:00 PM - 5:50 PM", "Library", "Low", "TCP", "TCP_Library_Low_Run1 - 5"),
     ("5:50 PM - 6:40 PM", "Library", "Low", "UDP", "UDP_Library_Low_Run1 - 5"),
     ("5:00 PM - 5:50 PM", "Cafeteria", "Low", "TCP", "TCP_Cafeteria_Low_Run1 - 5"),
@@ -586,28 +582,28 @@ SCHEDULE = [
 ]
 
 def schedule_df():
-  """What was actually captured: one row per date + location + protocol, read from results.csv."""
-  if not os.path.exists("results.csv"):
-    return pd.DataFrame()
-  res = pd.read_csv("results.csv")
-  need = {"date", "time", "location", "protocol"}
-  if not need.issubset(res.columns):
-    return pd.DataFrame()
-  ccol = "detected_condition" if "detected_condition" in res.columns else "condition"
-  res["protocol"] = res["protocol"].astype(str).str.upper()
-  res["_d"] = pd.to_datetime(res["date"], format="%d/%m/%Y", errors="coerce")
+  """Schedule table; Detected condition & runs logged are filled from results.csv by file name."""
   rows = []
-  for (d, loc, proto), g in res.groupby(["date", "location", "protocol"], sort=False):
-    t = sorted(g["time"].astype(str))
+  res = pd.read_csv("results.csv") if os.path.exists("results.csv") else None
+  ccol = None
+  if res is not None:
+    ccol = "detected_condition" if "detected_condition" in res.columns else "condition"
+  for window, loc, sched, proto, naming in SCHEDULE:
+    prefix = (naming.split("_Run")[0] + "_Run").lower()
+    detected, logged = "(Auto-Detect)", "-"
+    if res is not None and "file" in res.columns and ccol in res.columns:
+      m = res[res["file"].astype(str).str.lower().str.contains(prefix, regex=False)]
+      if len(m):
+        detected = str(m[ccol].astype(str).str.title().mode().iloc[0])
+        logged = f"{len(m)}/5"
+      else:
+        logged = "0/5"
     rows.append({
-        "_d": g["_d"].iloc[0], "_t": t[0],
-        "Date": d, "Location": loc, "Protocol": proto,
-        "Time (first - last run)": t[0] if len(t) == 1 else f"{t[0]} - {t[-1]}",
-        "Runs logged": len(g),
-        "Detected condition": str(g[ccol].astype(str).str.title().mode().iloc[0]) if ccol in g.columns else "-",
+        "Time Window": window, "Location": loc, "Scheduled": sched,
+        "Detected": detected, "Protocol": proto, "Task": "5 Runs",
+        "Runs Logged": logged, "File Naming (Example)": naming,
     })
-  out = pd.DataFrame(rows).sort_values(["_d", "_t", "Protocol"]).drop(columns=["_d", "_t"])
-  return out.reset_index(drop=True)
+  return pd.DataFrame(rows)
 
 def default_fyp_folder():
   home = os.path.expanduser("~")
@@ -674,17 +670,13 @@ with tab0:
       unsafe_allow_html=True,
   )
 
-  st.subheader("Data collection summary")
+  st.subheader("Data collection schedule")
   st.caption(
-      "Table 1: Runs actually captured per date, location and protocol, read from results.csv"
-      " (it updates when new data is uploaded)."
+      "Table 1: Time window, location, network condition, protocol and file naming for each"
+      " test session. 'Detected' and 'Runs Logged' are filled from results.csv when its"
+      " 'file' column matches the naming pattern."
   )
-  _sch = schedule_df()
-  st.dataframe(_sch, hide_index=True, **FULL)
-  _have = set(_sch["Location"].astype(str)) if len(_sch) else set()
-  _todo = [l for l in ("Collage", "Library", "Cafeteria") if l not in _have]
-  if _todo:
-    st.caption("Not captured yet: " + ", ".join(_todo) + ".")
+  st.dataframe(schedule_df(), hide_index=True, **FULL)
 
   if ADMIN:  # admin only; visitors do not see this section
     st.subheader("Quick launch")

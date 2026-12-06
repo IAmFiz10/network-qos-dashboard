@@ -564,7 +564,7 @@ tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
 ])
 
 # ------------------------------------------------------------------------------
-# Data collection schedule (Table 1 of the report)
+# Planned data collection schedule (reference only)
 # ------------------------------------------------------------------------------
 SCHEDULE = [
     ("9:50 AM - 10:40 AM", "Library", "High", "TCP", "TCP_Library_High_Run1 - 5"),
@@ -581,27 +581,38 @@ SCHEDULE = [
     ("5:50 PM - 6:40 PM", "Collage", "Low", "UDP", "UDP_Collage_Low_Run1 - 5"),
 ]
 
+def _mins(txt):
+  """'9:50 AM' -> minutes since midnight."""
+  d = datetime.strptime(txt.strip(), "%I:%M %p")
+  return d.hour * 60 + d.minute
+
 def schedule_df():
-  """Schedule table; Detected condition & runs logged are filled from results.csv by file name."""
-  rows = []
+  """Planned schedule. 'Detected' = most common detected condition of the runs at the same location and
+  protocol whose capture time falls inside the row's window (all dates pooled); '(Auto-Detect)' if none yet."""
   res = pd.read_csv("results.csv") if os.path.exists("results.csv") else None
   ccol = None
-  if res is not None:
+  if res is not None and {"location", "protocol", "time"}.issubset(res.columns):
     ccol = "detected_condition" if "detected_condition" in res.columns else "condition"
+    res = res.copy()
+    res["protocol"] = res["protocol"].astype(str).str.upper()
+    res["location"] = res["location"].astype(str).str.strip()
+    res["_m"] = res["time"].astype(str).map(lambda t: int(t.split(":")[0]) * 60 + int(t.split(":")[1]) if ":" in t else -1)
+    if "duration_sec" in res.columns:   # incomplete runs are not counted
+      res = res[pd.to_numeric(res["duration_sec"], errors="coerce") >= MIN_DURATION_S]
+  else:
+    res = None
+  rows = []
   for window, loc, sched, proto, naming in SCHEDULE:
-    prefix = (naming.split("_Run")[0] + "_Run").lower()
-    detected, logged = "(Auto-Detect)", "-"
-    if res is not None and "file" in res.columns and ccol in res.columns:
-      m = res[res["file"].astype(str).str.lower().str.contains(prefix, regex=False)]
+    detected = "(Auto-Detect)"
+    if res is not None and ccol in res.columns:
+      t0, t1 = (_mins(x) for x in window.split(" - "))
+      m = res[(res["location"] == loc) & (res["protocol"] == proto) & (res["_m"] >= t0) & (res["_m"] <= t1)]
       if len(m):
         detected = str(m[ccol].astype(str).str.title().mode().iloc[0])
-        logged = f"{len(m)}/5"
-      else:
-        logged = "0/5"
     rows.append({
         "Time Window": window, "Location": loc, "Scheduled": sched,
         "Detected": detected, "Protocol": proto, "Task": "5 Runs",
-        "Runs Logged": logged, "File Naming (Example)": naming,
+        "File Naming (Example)": naming,
     })
   return pd.DataFrame(rows)
 
@@ -670,11 +681,11 @@ with tab0:
       unsafe_allow_html=True,
   )
 
-  st.subheader("Data collection schedule")
+  st.subheader("Planned data collection schedule")
   st.caption(
-      "Table 1: Time window, location, network condition, protocol and file naming for each"
-      " test session. 'Detected' and 'Runs Logged' are filled from results.csv when its"
-      " 'file' column matches the naming pattern."
+      "Table 1: Planned time window, location, scheduled network condition, protocol and file naming"
+      " for each test session (reference). 'Detected' is filled from results.csv for runs captured inside"
+      " the window; all captured runs are in 'Master & split datasets'."
   )
   st.dataframe(schedule_df(), hide_index=True, **FULL)
 

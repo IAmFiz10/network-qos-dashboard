@@ -19,7 +19,7 @@ date,time,location,scheduled_condition,detected_condition,protocol,run,throughpu
 6/11/2026,13:47,Collage,Medium,Low,TCP,5,10.612,26.773,6.026,0,861,818865,601.21,TCP_Collage_Afternoon_Run5.pcapng,
 6/11/2026,13:59,Collage,Medium,Low,UDP,5,10.295,83,3.855,0,0,528164,600.01,UDP_Collage_Afternoon_Run5.pcapng,
 6/11/2026,15:02,Collage,High,Low,UDP,1,10.287,54,0.809,0.902,0,513691,600.03,UDP_Collage_Evening_Run1.pcapng,
-6/11/2026,15:18,Collage,High,Low,TCP,2,10.489,11.721,8.701,0,305,649141,599.42,TCP_Collage_Evening_Run2.pcapng,
+6/11/2026,15:18,Collage,High,Low,TCP,2,10.489,11.721,8.701,0,305,649141,600.42,TCP_Collage_Evening_Run2.pcapng,
 6/11/2026,15:34,Collage,High,Low,UDP,2,10.287,54,0.419,0,0,513700,600.03,UDP_Collage_Evening_Run2.pcapng,
 6/11/2026,15:50,Collage,High,Low,TCP,3,10.459,20.704,8.226,0,451,638353,601.12,TCP_Collage_Evening_Run3.pcapng,
 6/11/2026,16:50,Collage,High,Low,UDP,3,10.287,54,0.095,0,0,513692,600.02,UDP_Collage_Evening_Run3.pcapng,

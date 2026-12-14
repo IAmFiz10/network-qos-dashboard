@@ -14,6 +14,11 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 try:
+  import altair as alt  # charts for the 'Locations & times' tab (installed with Streamlit)
+except Exception:
+  alt = None
+
+try:
   import animated_cards as ac  # animated line/bar cards (animated_cards.py next to this file)
 except Exception:
   ac = None  # file missing -> the dashboard falls back to the static PNG charts
@@ -345,8 +350,8 @@ def run_ping(host, count, on_progress=None):
 # Local = tshark available (Wireshark installed). Cloud deployments hide capture tools.
 IS_LOCAL = shutil.which("tshark") is not None
 
-COLORS = {"FSKM": "#a78bfa", "Collage": "#34d399", "Library": "#38bdf8", "Cafeteria": "#9aa3b5"}
-LOCATIONS = ["FSKM", "Collage", "Library", "Cafeteria"]
+COLORS = {"Collage": "#34d399", "Library": "#38bdf8", "Cafeteria": "#9aa3b5"}
+LOCATIONS = ["Collage", "Library", "Cafeteria"]
 
 def fetch(url, timeout):
   """GET with a browser User-Agent (many servers return 403 for urllib's default)."""
@@ -554,10 +559,11 @@ if n_runs and "location" in df_main.columns:
 # ==============================================================================
 # TABS
 # ==============================================================================
-tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
+tab0, tab1, tab2, tab_lt, tab3, tab4, tab5 = st.tabs([
     "Architecture & data collection",
     "Congestion timeline",
     "TCP vs UDP comparisons",
+    "Locations & times",
     "Statistical t-test & summary",
     "Master & split datasets",
     "Live network capture",
@@ -569,10 +575,10 @@ tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # Same four time slots at every location, so locations can be compared fairly.
 # One phone and laptop cannot be in three places at once, so each location is done on its own day: all four slots, morning to evening.
 SLOTS = [  # (TCP window, UDP window, scheduled condition, label used in the file name)
-    ("9:50 AM - 10:40 AM", "10:40 AM - 11:30 AM", "High", "High"),
-    ("12:30 PM - 1:20 PM", "1:20 PM - 2:10 PM", "Medium", "Med"),
-    ("3:10 PM - 4:00 PM", "4:00 PM - 4:50 PM", "High", "High2"),
-    ("5:00 PM - 5:50 PM", "5:50 PM - 6:40 PM", "Low", "Low"),
+    ("9:50 AM - 10:40 AM", "10:40 AM - 11:30 AM", "High", "Morning"),
+    ("12:30 PM - 1:20 PM", "1:20 PM - 2:10 PM", "Medium", "Afternoon"),
+    ("3:10 PM - 4:00 PM", "4:00 PM - 4:50 PM", "High", "Evening"),
+    ("5:00 PM - 5:50 PM", "5:50 PM - 6:40 PM", "Low", "Night"),
 ]
 SCHEDULE = [
     (tcp_w if proto == "TCP" else udp_w, loc, cond, proto, f"{proto}_{loc}_{tag}_Run1 - 5")
@@ -589,6 +595,109 @@ def schedule_df():
         "Protocol": p, "Task": "5 Runs", "File Naming (Example)": n}
        for w, l, c, p, n in SCHEDULE]
   )
+
+
+# ------------------------------------------------------------------------------
+# Progress tracker + location/time analysis helpers
+# ------------------------------------------------------------------------------
+RUNS_PER_SESSION = 5
+SLOT_TIMES = {"Morning": "9:50-11:30", "Afternoon": "12:30-2:10", "Evening": "3:10-4:50", "Night": "5:00-6:40"}
+SLOT_ORDER = [t[3] for t in SLOTS]
+SLOT_LABEL = {t: f"{t} ({SLOT_TIMES[t]})" for t in SLOT_ORDER}
+PLAN_LOCS = ["Library", "Cafeteria", "Collage"]
+RUN_FILE = re.compile(r"(TCP|UDP)_([A-Za-z]+)_(Morning|Afternoon|Evening|Night|Midday|High2|High|Medium|Med|Low)_Run(\d+)", re.I)
+_TAG_NORM = {"morning": "Morning", "afternoon": "Afternoon", "midday": "Afternoon", "evening": "Evening", "night": "Night",
+             "high": "Morning", "med": "Afternoon", "medium": "Afternoon", "high2": "Evening", "low": "Night"}  # old names still accepted
+
+def with_slots(df):
+  """Copy of df with a 'slot' column (Morning / Afternoon / Evening / Night) read from the file name,
+  e.g. TCP_Library_Afternoon_Run3.pcapng -> Afternoon. Rows whose file name does not follow the naming get slot = None."""
+  d = df.copy()
+  files = d["file"].astype(str) if "file" in d.columns else pd.Series([""] * len(d), index=d.index)
+  slots = []
+  for f in files:
+    m = RUN_FILE.search(os.path.basename(f))
+    slots.append(_TAG_NORM.get(m.group(3).lower()) if m else None)
+  d["slot"] = slots
+  if "location" in d.columns:
+    d["location"] = d["location"].astype(str).str.strip().str.title()
+  return d
+
+def progress_table(d):
+  """(table, done, total, next_session) comparing results with the planned schedule."""
+  rows, done, nxt, per_loc = [], 0, None, {}
+  for loc in PLAN_LOCS:
+    row = {"Location": loc}
+    per_loc[loc] = 0
+    for _, _, _, tag in SLOTS:
+      for proto in ("TCP", "UDP"):
+        sub_ = d[(d["location"] == loc) & (d["slot"] == tag) & (d["protocol"] == proto)] if len(d) else d
+        if len(sub_) and "run" in sub_.columns and sub_["run"].notna().any():
+          n = sub_["run"].nunique()
+        else:
+          n = len(sub_)
+        n = int(n)
+        capped = min(n, RUNS_PER_SESSION)
+        done += capped
+        per_loc[loc] += capped
+        row[f"{tag} {proto}"] = ("✓ " if n >= RUNS_PER_SESSION else "") + f"{n}/{RUNS_PER_SESSION}"
+        if nxt is None and n < RUNS_PER_SESSION:
+          nxt = (loc, tag, SLOT_TIMES[tag], proto, n)
+    rows.append(row)
+  total = len(PLAN_LOCS) * len(SLOTS) * 2 * RUNS_PER_SESSION
+  return pd.DataFrame(rows), done, total, nxt, per_loc
+
+def render_progress(df):
+  st.subheader("Data collection progress")
+  if df is None or not len(df):
+    st.info("No valid runs in results.csv yet.")
+    return
+  d = with_slots(df)
+  if "protocol" not in d.columns or "location" not in d.columns:
+    st.info("results.csv needs 'protocol' and 'location' columns to show progress.")
+    return
+  table, done, total, nxt, per_loc_n = progress_table(d)
+  pct = done / total if total else 0.0
+  st.progress(min(pct, 1.0), text=f"{done} of {total} planned runs collected ({pct * 100:.0f}%)")
+  per_loc = st.columns(len(PLAN_LOCS) + 1)
+  for i, loc in enumerate(PLAN_LOCS):
+    per_loc[i].metric(loc, f"{per_loc_n[loc]}/{len(SLOTS) * 2 * RUNS_PER_SESSION}")
+  per_loc[-1].metric("Remaining", total - done)
+  if nxt:
+    loc, name, t, proto, n = nxt
+    st.info(f"Next session: **{loc}** · {name} ({t}) · **{proto}** · {n}/{RUNS_PER_SESSION} runs done")
+  else:
+    st.success("All planned sessions are complete.")
+  st.dataframe(table, hide_index=True, **FULL)
+  extra = len(d) - int(((d["location"].isin(PLAN_LOCS)) & d["slot"].notna()).sum())
+  if extra:
+    st.caption(
+        f"{extra} run(s) are not counted: the location is not one of {', '.join(PLAN_LOCS)} or the file name does not follow"
+        " PROTOCOL_Location_Slot_RunN (for example TCP_Library_Afternoon_Run3.pcapng)."
+    )
+
+def style_chart(ch):
+  txt = "#e8ecf5"
+  return (
+      ch.configure(background="rgba(0,0,0,0)")
+      .configure_axis(labelColor=txt, titleColor=txt, gridColor="rgba(255,255,255,0.10)",
+                      domainColor="rgba(255,255,255,0.3)", tickColor="rgba(255,255,255,0.3)")
+      .configure_legend(labelColor=txt, titleColor=txt)
+      .configure_header(labelColor=txt, titleColor=txt)
+      .configure_view(strokeWidth=0)
+  )
+
+def mean_ci_table(d, col, by):
+  """mean, std, n and 95% CI of `col` for each group in `by`."""
+  from scipy import stats as sps
+  g = d.groupby(by)[col].agg(["mean", "std", "count"]).reset_index()
+  def half(r):
+    if r["count"] < 2 or pd.isna(r["std"]):
+      return 0.0
+    return float(sps.t.ppf(0.975, r["count"] - 1) * r["std"] / (r["count"] ** 0.5))
+  g["ci95"] = g.apply(half, axis=1)
+  g["lo"], g["hi"] = (g["mean"] - g["ci95"]).clip(lower=0), g["mean"] + g["ci95"]   # these metrics are never negative
+  return g
 
 def default_fyp_folder():
   home = os.path.expanduser("~")
@@ -662,6 +771,8 @@ with tab0:
       " (see 'Master & split datasets')."
   )
   st.dataframe(schedule_df(), hide_index=True, **FULL)
+
+  render_progress(df_main)
 
   if ADMIN:  # admin only; visitors do not see this section
     st.subheader("Quick launch")
@@ -915,6 +1026,91 @@ with tab2:
         st.image(img_path, **FULL)
   if not found and not animated_ok:
     st.info("No comparison charts generated yet.")
+
+with tab_lt:
+  st.subheader("Locations and times")
+  METRIC_LABELS = {
+      "throughput_mbps": "Throughput (Mbps)", "latency_ms": "Latency (ms)", "jitter_ms": "Jitter (ms)",
+      "packet_loss_pct": "Packet loss (%)", "retransmissions": "Retransmissions (count)",
+  }
+  if not n_runs:
+    st.info("No valid runs in results.csv yet.")
+  elif alt is None:
+    st.warning("The 'altair' package is needed for these charts (pip install altair).")
+  else:
+    dd = with_slots(df_main)
+    avail = {lab: c for c, lab in METRIC_LABELS.items() if c in dd.columns and pd.to_numeric(dd[c], errors="coerce").notna().any()}
+    mlabel = st.selectbox("Metric", list(avail), key="lt_metric")
+    col = avail[mlabel]
+    dd[col] = pd.to_numeric(dd[col], errors="coerce")
+    dd = dd[dd[col].notna()]
+    loc_order = [l for l in PLAN_LOCS if l in set(dd["location"])] + sorted(set(dd["location"]) - set(PLAN_LOCS))
+    proto_scale = alt.Scale(domain=["TCP", "UDP"], range=["#f87171", "#38bdf8"])
+
+    # ---- 1) compare locations ----
+    st.markdown("#### Compare locations")
+    st.caption(
+        "Mean per location and protocol with the 95% confidence interval. All runs are used, whatever the time slot."
+        " Note: iPerf3 targets 10 Mbps, so throughput stays close to 10 Mbps everywhere; latency, jitter and packet loss show"
+        " the differences between locations more clearly."
+    )
+    g = mean_ci_table(dd, col, ["location", "protocol"])
+    base = alt.Chart(g)
+    bars = base.mark_bar().encode(
+        x=alt.X("protocol:N", title=None, axis=alt.Axis(labels=False, ticks=False)),
+        y=alt.Y("mean:Q", title=mlabel),
+        color=alt.Color("protocol:N", scale=proto_scale, title="Protocol"),
+        tooltip=["location", "protocol", alt.Tooltip("mean:Q", format=".2f"), alt.Tooltip("ci95:Q", format=".2f"), "count"],
+    )
+    err = base.mark_rule(color="#ffffff").encode(x="protocol:N", y="lo:Q", y2="hi:Q")
+    chart = alt.layer(bars, err).properties(width=170, height=300).facet(column=alt.Column("location:N", sort=loc_order, title=None)).properties(spacing=24)
+    st.altair_chart(style_chart(chart), theme=None, **FULL)
+    show = g.rename(columns={"location": "Location", "protocol": "Protocol", "mean": "Mean", "std": "Std", "count": "n", "ci95": "95% CI (±)"})
+    st.dataframe(show[["Location", "Protocol", "Mean", "Std", "n", "95% CI (±)"]].round(3), hide_index=True, **FULL)
+
+    with st.expander("Are the locations significantly different? (one-way ANOVA per protocol)"):
+      try:
+        from scipy import stats as sps
+        arows = []
+        for proto in ("TCP", "UDP"):
+          groups = {l: x[col].values for l, x in dd[dd["protocol"] == proto].groupby("location") if len(x) >= 2}
+          if len(groups) >= 2:
+            f, p = sps.f_oneway(*groups.values())
+            arows.append({"Protocol": proto, "Locations": ", ".join(groups), "F": round(float(f), 3),
+                          "p-value": round(float(p), 4), "Significant (p<0.05)": bool(p < 0.05)})
+        if arows:
+          st.dataframe(pd.DataFrame(arows), hide_index=True, **FULL)
+          st.caption("Each location is measured on its own day, so a difference reflects location and day together.")
+        else:
+          st.info("Need at least 2 runs in at least 2 locations for the same protocol.")
+      except Exception as e:
+        st.info(f"ANOVA unavailable: {e}")
+
+    # ---- 2) time of day ----
+    st.markdown("#### Compare times of day")
+    st.caption("Mean per time slot (from the file name, e.g. TCP_Library_Afternoon_Run3) for each location.")
+    tdd = dd[dd["slot"].isin(SLOT_ORDER)].copy()
+    if tdd.empty:
+      st.info("No runs with file names in the format PROTOCOL_Location_Slot_RunN yet, so the time slot is unknown.")
+    else:
+      pick_p = st.radio("Protocol", ["TCP", "UDP"], horizontal=True, key="lt_proto")
+      tdd = tdd[tdd["protocol"] == pick_p]
+      if tdd.empty:
+        st.info(f"No {pick_p} runs yet.")
+      else:
+        tdd["Time slot"] = tdd["slot"].map(SLOT_LABEL)
+        tg = mean_ci_table(tdd, col, ["location", "Time slot"])
+        order = [SLOT_LABEL[t] for t in SLOT_ORDER if SLOT_LABEL[t] in set(tg["Time slot"])]
+        loc_scale = alt.Scale(domain=list(COLORS), range=list(COLORS.values()))
+        line = alt.Chart(tg).mark_line(point=alt.OverlayMarkDef(size=90, filled=True), strokeWidth=3).encode(
+            x=alt.X("Time slot:N", sort=order, title=None, axis=alt.Axis(labelAngle=-20)),
+            y=alt.Y("mean:Q", title=mlabel, scale=alt.Scale(zero=False)),
+            color=alt.Color("location:N", scale=loc_scale, title="Location"),
+            tooltip=["location", "Time slot", alt.Tooltip("mean:Q", format=".2f"), "count"],
+        )
+        st.altair_chart(style_chart(line.properties(height=340)), theme=None, **FULL)
+        pivot = tg.pivot(index="Time slot", columns="location", values="mean").reindex(order).round(3)
+        st.dataframe(pivot.reset_index(), hide_index=True, **FULL)
 
 with tab3:
   col1, col2 = st.columns(2)

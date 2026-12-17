@@ -1008,17 +1008,30 @@ with tab2:
     try:
       show_html(ac.bar_card(df_main, cond_col, metric_keys[pick]), 520)
       animated_ok = True
-      with st.expander("Quick analysis of this chart", expanded=True):
+      with st.expander("Static chart and quick analysis (for the report)", expanded=True):
+        _sp = os.path.join("charts", metric_keys[pick] + ".png")
+        if os.path.exists(_sp):
+          st.image(_sp, **FULL)
+        else:
+          st.caption("No static chart yet. Click 'Generate all charts & t-tests' in the sidebar.")
         try:
           st.markdown(ac.bar_analysis(df_main, cond_col, metric_keys[pick]))
         except Exception as e:
           st.caption(f"Analysis unavailable: {e}")
+        try:
+          dl1, dl2 = st.columns(2)
+          dl1.download_button("Download chart + analysis (PDF)", data=ac.analysis_pdf(df_main, cond_col, [metric_keys[pick]]),
+                              file_name=f"analysis_{metric_keys[pick]}.pdf", mime="application/pdf", key="dl_pdf_one")
+          dl2.download_button("Download all 5 metrics (PDF)", data=ac.analysis_pdf(df_main, cond_col),
+                              file_name="analysis_tcp_vs_udp_all_metrics.pdf", mime="application/pdf", key="dl_pdf_all")
+        except Exception as e:
+          st.caption(f"PDF export unavailable: {e}")
     except Exception as e:
       st.warning(f"Animated chart unavailable: {e}")
 
   found = False
   cols_static = None
-  for idx, (title, filename) in enumerate(metric_charts.items()):
+  for idx, (title, filename) in enumerate(metric_charts.items() if not animated_ok else []):
     img_path = os.path.join("charts", filename)
     if os.path.exists(img_path):
       if not found:

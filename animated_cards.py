@@ -20,6 +20,7 @@ Standalone test (writes line_card.html and bar_card.html):
     python animated_cards.py results.csv Collage
 """
 import html
+import re
 import json
 import math
 import sys
@@ -274,6 +275,153 @@ def line_card(df, col_name="detected_condition", location="Collage",
 
 
 # ------------------------------------------------------------------- BAR CARD
+
+
+# ----------------------------------------------------------------------------------- metric help + analysis
+HIGHER_BETTER = {"throughput_mbps"}
+
+METRIC_INFO = {
+    "throughput_mbps": ("Throughput",
+        "How much data is delivered per second (Mbps = megabits per second). <b>Higher is better.</b> "
+        "iPerf3 sends at a target of 10 Mbps, so a value near 10 means the link kept up; a clearly lower value means the network could not carry the load."),
+    "latency_ms": ("Latency",
+        "The delay of a packet going to the server and back (round-trip time, in milliseconds). <b>Lower is better.</b> "
+        "TCP latency comes from acknowledgement times in the capture; UDP latency is the average of a separate ping test."),
+    "jitter_ms": ("Jitter",
+        "How much the gap between packets changes (milliseconds). <b>Lower is better.</b> "
+        "High jitter makes video calls, games and live streams stutter."),
+    "packet_loss_pct": ("Packet loss",
+        "The share of packets that never arrive (%). <b>Lower is better.</b> "
+        "TCP re-sends lost packets, so its loss shows as 0 and appears as retransmissions; UDP does not re-send, so its loss is visible."),
+    "retransmissions": ("Retransmissions",
+        "The number of TCP packets sent again because they were lost or not acknowledged. <b>Lower is better.</b> "
+        "Only TCP has this; UDP is always 0. A high count is a sign of congestion or a weak signal."),
+}
+
+_WHY = {
+    "throughput_mbps": ("Both protocols are sent at the same 10 Mbps target, so they stay close. When packets are lost, TCP's congestion control cuts "
+        "its sending rate, so its throughput drops; UDP keeps sending at a fixed rate whatever the network does, so its throughput stays flat and "
+        "its cost appears as packet loss instead. TCP can also read slightly higher because the capture counts its acknowledgement packets."),
+    "latency_ms": ("TCP latency is taken from acknowledgement times in the capture, while UDP latency is the average of a separate ping test, so the two "
+        "are not measured in exactly the same way. Very large means usually come from a few runs with queueing delay on a busy Wi-Fi access point."),
+    "jitter_ms": ("UDP sends packets at a steady pace with no retransmission, so the gaps between packets stay small. TCP waits for acknowledgements, "
+        "slows down and re-sends packets, which makes the gaps uneven. The more congestion, the stronger this effect."),
+    "packet_loss_pct": ("TCP hides loss: a lost packet is sent again, so delivery is complete (loss shows as 0) and the cost appears as retransmissions and "
+        "delay. UDP never re-sends, so every lost packet is counted, and its loss grows when the network is congested."),
+    "retransmissions": ("Only TCP re-sends packets. A high count means many packets were lost or delayed on the Wi-Fi, so it points to congestion or a weak "
+        "signal. UDP has no retransmission mechanism, so it is always 0."),
+}
+
+_SLOT_RE = re.compile(r"_(morning|afternoon|evening|night)_", re.I)
+
+
+def _tip_html(metric):
+    name, text = METRIC_INFO[metric]
+    return f"<b>{html.escape(name)}</b><br>{text}"
+
+
+def metric_help_text():
+    """Plain-text version of all metric definitions (used as the hover help of the metric selector)."""
+    out = []
+    for m, (name, text) in METRIC_INFO.items():
+        out.append(f"**{name}**: " + re.sub(r"<[^>]+>", "", text))
+    return "\n\n".join(out)
+
+
+def _better(metric, a, b):
+    """Which protocol is better for this metric: 'TCP', 'UDP' or 'same' (a = TCP value, b = UDP value)."""
+    if a is None or b is None:
+        return None
+    if abs(a - b) <= max(1e-9, 0.01 * max(abs(a), abs(b))):
+        return "same"
+    if metric in HIGHER_BETTER:
+        return "TCP" if a > b else "UDP"
+    return "TCP" if a < b else "UDP"
+
+
+def bar_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
+    """Short plain-language analysis (markdown) of the TCP vs UDP bar chart for one metric, written from the data in df."""
+    name, unit, dec = METRICS[metric]
+    d = _prep(df, col_name)
+    d = d[d[col_name].isin(ORDER)].copy()
+    if d.empty or metric not in d.columns:
+        return "No data to analyse yet."
+    f = lambda v: _fmt(v, dec)
+    d["slot"] = d["file"].astype(str).str.extract(_SLOT_RE, expand=False).str.title() if "file" in d.columns else None
+    T = d[d["protocol"] == "TCP"][metric].dropna()
+    U = d[d["protocol"] == "UDP"][metric].dropna()
+    lines = [f"**What the chart shows ({name}, {len(d)} runs in results.csv)**"]
+
+    # 1) per congestion level
+    for cond in ORDER:
+        a = d[(d[col_name] == cond) & (d["protocol"] == "TCP")][metric].dropna()
+        b = d[(d[col_name] == cond) & (d["protocol"] == "UDP")][metric].dropna()
+        if a.empty and b.empty:
+            continue
+        tag = f"**{cond}** (TCP n={len(a)}, UDP n={len(b)})"
+        if metric == "retransmissions":
+            if len(a): lines.append(f"- {tag}: TCP re-sent {f(a.mean())} packets per run on average; UDP has no retransmission.")
+            continue
+        if a.empty or b.empty:
+            only = "UDP" if a.empty else "TCP"
+            lines.append(f"- {tag}: only {only} has runs at this level, so no comparison is possible.")
+            continue
+        w = _better(metric, a.mean(), b.mean())
+        res = ("about the same" if w == "same" else f"{w} is better")
+        lines.append(f"- {tag}: TCP {f(a.mean())} vs UDP {f(b.mean())} {unit}, so {res}.")
+
+    # 2) overall verdict
+    if metric == "retransmissions":
+        lines.append(f"- **Overall**: TCP averages {f(T.mean())} retransmissions per run; UDP is always 0 because it never re-sends.")
+    elif len(T) > 1 and len(U) > 1:
+        w = _better(metric, T.mean(), U.mean())
+        txt = f"- **Overall (all runs)**: TCP {f(T.mean())} vs UDP {f(U.mean())} {unit}"
+        try:
+            from scipy import stats as sps
+            p = float(sps.ttest_ind(T, U, equal_var=False).pvalue)
+            txt += (" (Welch's t-test p < 0.001: " if p < 0.001 else f" (Welch's t-test p = {p:.3f}: ") + ("a significant difference)" if p < 0.05 else "no significant difference)")
+        except Exception:
+            pass
+        lines.append(txt + ("." if w == "same" else f" - {w} is better on average."))
+
+    # 3) time of day
+    if d["slot"].notna().any():
+        parts = []
+        for proto in (("TCP",) if metric == "retransmissions" else ("TCP", "UDP")):
+            g = d[(d["protocol"] == proto) & d["slot"].notna()].groupby("slot")[metric].mean()
+            if len(g) >= 2:
+                best = g.idxmax() if metric in HIGHER_BETTER else g.idxmin()
+                worst = g.idxmin() if metric in HIGHER_BETTER else g.idxmax()
+                if abs(g[best] - g[worst]) <= max(0.5 * 10 ** (-dec), 0.01 * max(abs(g[best]), abs(g[worst]))):
+                    parts.append(f"{proto} stays about the same in every time slot ({f(g.mean())})")
+                else:
+                    parts.append(f"{proto} is best in the {best} ({f(g[best])}) and weakest in the {worst} ({f(g[worst])})")
+        if parts:
+            lines.append("- **By time of day** (all locations together): " + "; ".join(parts) + ".")
+
+    # 4) where the congested runs are
+    for cond in ("High", "Medium"):
+        c = d[d[col_name] == cond]
+        if len(c):
+            where = ", ".join(f"{k} {v}" for k, v in c.groupby("location").size().sort_values(ascending=False).items())
+            who = ", ".join(f"{k} {v}" for k, v in c.groupby("protocol").size().items())
+            lines.append(f"- **{cond}-congestion runs in the dataset**: {len(c)} ({who}) at {where}.")
+            break
+
+    # 5) why
+    lines.append("")
+    lines.append("**Why it looks like this**")
+    lines.append(_WHY[metric])
+
+    # 6) caution
+    small = [c for c in ORDER if 0 < len(d[(d[col_name] == c) & (d["protocol"] == "TCP")][metric].dropna()) < 5
+             or 0 < len(d[(d[col_name] == c) & (d["protocol"] == "UDP")][metric].dropna()) < 5]
+    if small:
+        lines.append("")
+        lines.append(f"_Caution: the {', '.join(small)} group(s) have fewer than 5 runs for one protocol, so read those bars as an indication, not a proof._")
+    return "\n".join(lines)
+
+
 def bar_card(df, col_name="detected_condition", metric="throughput_mbps"):
     name, unit, dec = METRICS[metric]
     d = _prep(df, col_name)
@@ -328,7 +476,11 @@ def bar_card(df, col_name="detected_condition", metric="throughput_mbps"):
 .card{background:#fff;border:1px solid #ececf6;box-shadow:0 18px 40px -22px rgba(30,20,110,.35)}
 .top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;gap:12px;flex-wrap:wrap}
 .title{font-size:15px;font-weight:600}
-.title span{font-weight:500;color:#a4a4bb;margin-left:10px}
+.title .mname{font-weight:500;color:#a4a4bb;margin-left:10px;position:relative;cursor:help;outline:none}
+.title .dot{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:6px;border-radius:50%;background:#ece9ff;color:#4b2ff0;font-size:10px;font-weight:700;font-style:normal;vertical-align:1px}
+.title .tip{display:none;position:absolute;left:0;top:26px;width:310px;max-width:78vw;padding:10px 12px;border-radius:10px;background:#14142b;color:#fff;font-size:12px;font-weight:400;line-height:1.45;z-index:20;box-shadow:0 10px 30px -8px rgba(0,0,0,.45);margin:0;white-space:normal}
+.title .tip b{color:#c9c2ff}
+.title .mname:hover .tip,.title .mname:focus .tip{display:block}
 .legend{display:flex;gap:14px;font-size:12px;color:#6f6f8f}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
 .note{font-size:11px;color:#9a9ab5;margin-top:12px}
@@ -357,7 +509,7 @@ def bar_card(df, col_name="detected_condition", metric="throughput_mbps"):
 <div class="wrap">
  <div class="card" id="card">
   <div class="top">
-   <div class="title">TCP vs UDP<span>{name} ({unit})</span></div>
+   <div class="title">TCP vs UDP<span class="mname" tabindex="0">{name} ({unit})<i class="dot">i</i><span class="tip">{_tip_html(metric)}</span></span></div>
    <div class="legend"><span><i style="background:#4b2ff0"></i>TCP</span><span><i style="background:#a99bfa"></i>UDP</span></div>
   </div>
   <svg viewBox="0 0 {W} {H + 18}" role="img" aria-label="{name}: TCP vs UDP by congestion level">

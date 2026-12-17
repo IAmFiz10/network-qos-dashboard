@@ -339,6 +339,53 @@ def _better(metric, a, b):
     return "TCP" if a < b else "UDP"
 
 
+_LOC_REASON = {
+    "Library": ("many students are online at the same time in a study area and download files, lecture materials and videos, so they "
+                "compete for the same access point"),
+    "Cafeteria": ("students use the Wi-Fi for streaming, social media and games during breaks, so the load rises in short bursts"),
+    "Collage": ("it is a residential area where many students use phones and laptops for streaming and downloads, so many devices share the same Wi-Fi"),
+}
+
+
+def _where_why(d, col_name, metric, f, unit):
+    """Lines (markdown) about where/when the Medium and High runs are, with a possible reason per location."""
+    out = []
+    cong = d[d[col_name].isin(["High", "Medium"])]
+    if cong.empty:
+        return out
+    out.append("- **Where and when the congested runs are** (from results.csv):")
+    shown = []
+    for loc, g in cong.groupby("location"):
+        n_high = int((g[col_name] == "High").sum()); n_med = int((g[col_name] == "Medium").sum())
+        kinds = ", ".join(x for x in (f"{n_high} High" if n_high else "", f"{n_med} Medium" if n_med else "") if x)
+        protos = "/".join(sorted(g["protocol"].unique()))
+        times = g["time"].astype(str).sort_values() if "time" in g.columns else None
+        when = f" between {times.iloc[0]} and {times.iloc[-1]}" if times is not None and len(times) else ""
+        extra = ""
+        if metric == "packet_loss_pct":
+            gl = g[g["protocol"] == "UDP"][metric].dropna()
+            if len(gl) and gl.max() > 0:
+                extra = f"; UDP packet loss up to {f(gl.max())} {unit}"
+        elif metric == "throughput_mbps":
+            if g[metric].notna().any():
+                extra = f"; throughput down to {f(g[metric].min())} {unit}"
+        elif metric in ("latency_ms", "jitter_ms") and g[metric].notna().any():
+            extra = f"; {METRICS[metric][0].lower()} up to {f(g[metric].max())} {unit}"
+        out.append(f"   - {loc}: {kinds} ({protos}){when}{extra}.")
+        shown.append(loc)
+    # location comparison for UDP loss
+    if metric == "packet_loss_pct":
+        u = d[d["protocol"] == "UDP"].groupby("location")[metric].mean().sort_values(ascending=False)
+        if len(u) >= 2:
+            out.append(f"- **UDP loss by location**: " + ", ".join(f"{k} {f(v)}%" for k, v in u.items())
+                       + f". {u.index[0]} is the highest, so most of the UDP packet loss comes from there.")
+    reasons = [(loc, _LOC_REASON[loc]) for loc in shown if loc in _LOC_REASON]
+    if reasons:
+        out.append("- **Possible reason** (an explanation, not measured in this study): " + " ".join(
+            f"At the {loc}, {why}." for loc, why in reasons))
+    return out
+
+
 def bar_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
     """Short plain-language analysis (markdown) of the TCP vs UDP bar chart for one metric, written from the data in df."""
     name, unit, dec = METRICS[metric]
@@ -399,14 +446,8 @@ def bar_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
         if parts:
             lines.append("- **By time of day** (all locations together): " + "; ".join(parts) + ".")
 
-    # 4) where the congested runs are
-    for cond in ("High", "Medium"):
-        c = d[d[col_name] == cond]
-        if len(c):
-            where = ", ".join(f"{k} {v}" for k, v in c.groupby("location").size().sort_values(ascending=False).items())
-            who = ", ".join(f"{k} {v}" for k, v in c.groupby("protocol").size().items())
-            lines.append(f"- **{cond}-congestion runs in the dataset**: {len(c)} ({who}) at {where}.")
-            break
+    # 4) where and when the congested runs are, and the possible reason
+    lines.extend(_where_why(d, col_name, metric, f, unit))
 
     # 5) why
     lines.append("")
@@ -522,6 +563,107 @@ def bar_card(df, col_name="detected_condition", metric="throughput_mbps"):
  <button class="replay" id="replay">&#8635; Replay</button>
 </div>"""
     return f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>{css}</style><noscript><style>.card{{visibility:visible!important}}</style></noscript></head><body>{body}{_REPLAY_JS}</body></html>"
+
+
+# ----------------------------------------------------------------------------------- PDF export of the analysis
+def _plain(md):
+    """markdown -> (text, is_heading) lines for the PDF"""
+    out = []
+    for raw in md.split("\n"):
+        t = raw.strip()
+        if not t:
+            out.append(("", False)); continue
+        head = t.startswith("**") and t.endswith("**") and t.count("**") == 2
+        t = t.replace("**", "").replace("_Caution", "Caution").rstrip("_")
+        if t.startswith("- "):
+            t = "\u2022 " + t[2:]
+        out.append((t, head))
+    return out
+
+
+def analysis_pdf(df, col_name="detected_condition", metrics=None, title="TCP vs UDP - chart and quick analysis", chart_dir="charts"):
+    """Return the static chart + quick analysis of one or more metrics as PDF bytes (matplotlib only).
+    The static chart is charts/<metric>.png made by stats_plots.py; if it is missing the chart is drawn from the data."""
+    import io
+    import os
+    import textwrap
+    from datetime import datetime
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    metrics = list(metrics or METRICS.keys())
+    d0 = _prep(df, col_name)
+    d0 = d0[d0[col_name].isin(ORDER)]
+    buf = io.BytesIO()
+    A4 = (8.27, 11.69)
+    state = {"page": 0}
+
+    def new_page(pdf, header=None):
+        state["page"] += 1
+        fig = plt.figure(figsize=A4)
+        fig.text(0.07, 0.955, title, fontsize=15, fontweight="bold", color="#14142b")
+        if header:
+            fig.text(0.07, 0.932, header, fontsize=8, color="#6f6f8f")
+        fig.text(0.07, 0.03, "Generated automatically from results.csv by the TCP/UDP dashboard. "
+                 "The explanations are general protocol behaviour, not tests on this data.", fontsize=7, color="#8a8aa5")
+        fig.text(0.93, 0.03, f"Page {state['page']}", fontsize=7, ha="right", color="#8a8aa5")
+        return fig
+
+    with PdfPages(buf) as pdf:
+        for metric in metrics:
+            name, unit, dec = METRICS[metric]
+            locs = ", ".join(sorted(d0["location"].unique())) if len(d0) else "-"
+            header = f"{name} ({unit})  |  {len(d0)} runs  |  {locs}  |  generated {datetime.now():%d/%m/%Y %H:%M}"
+            fig = new_page(pdf, header)
+            y_top = 0.90
+            img_path = os.path.join(chart_dir, f"{metric}.png")
+            if os.path.exists(img_path):
+                img = plt.imread(img_path)
+                ih, iw = img.shape[0], img.shape[1]
+                wfrac = 0.82; hfrac = min(wfrac * (A4[0] / A4[1]) * ih / iw, 0.30); wfrac = hfrac / ((A4[0] / A4[1]) * ih / iw)
+                ax = fig.add_axes([0.5 - wfrac / 2, y_top - hfrac, wfrac, hfrac]); ax.imshow(img); ax.axis("off")
+                y = y_top - hfrac - 0.035
+            else:
+                ax = fig.add_axes([0.10, 0.70, 0.84, 0.19])
+                w = 0.34
+                for j, (proto, colr) in enumerate((("TCP", "#4b2ff0"), ("UDP", "#a99bfa"))):
+                    vals, ns = [], []
+                    for cond in ORDER:
+                        s_ = d0[(d0[col_name] == cond) & (d0["protocol"] == proto)][metric].dropna() if metric in d0.columns else []
+                        vals.append(float(s_.mean()) if len(s_) else 0.0); ns.append(len(s_))
+                    xs = [i + (j - 0.5) * w for i in range(3)]
+                    ax.bar(xs, vals, w, color=colr, label=proto)
+                    for x, v, n in zip(xs, vals, ns):
+                        ax.text(x, v, _fmt(v, dec) if n else "no data", ha="center", va="bottom", fontsize=7.5)
+                ax.set_xticks(range(3)); ax.set_xticklabels(ORDER, fontsize=8)
+                ax.set_ylabel(f"{name} ({unit})", fontsize=8)
+                ax.spines[["top", "right"]].set_visible(False); ax.yaxis.grid(True, color="#e6e6f0"); ax.set_axisbelow(True)
+                ax.legend(frameon=False, fontsize=8, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2); ax.margins(y=0.14)
+                y = 0.64
+            fig.text(0.07, y, "What is " + name.lower() + "?", fontsize=10, fontweight="bold"); y -= 0.020
+            body = [(ln, False) for ln in textwrap.wrap(re.sub(r"<[^>]+>", "", METRIC_INFO[metric][1]), 105)] + [("", False)]
+            for text, head in _plain(bar_analysis(df, col_name, metric)):
+                bullet = text.startswith("\u2022") or text.startswith("-")
+                sub = text.startswith("   ")
+                t = text.strip()
+                if sub:
+                    t = "- " + t.lstrip("- ")
+                wrapped = textwrap.wrap(t, 100 if sub else (104 if bullet else 108)) or [""]
+                for i, ln in enumerate(wrapped):
+                    body.append(((("      " if sub else "") + ("    " if (i and bullet) else "") + ln), head))
+            for text, head in body:
+                if y < 0.06:
+                    pdf.savefig(fig); plt.close(fig)
+                    fig = new_page(pdf, header + "  (continued)"); y = 0.90
+                if text == "":
+                    y -= 0.008; continue
+                fig.text(0.07, y, text, fontsize=9.2 if head else 8.6, fontweight="bold" if head else "normal",
+                         color="#14142b" if head else "#222233")
+                y -= 0.0165
+            pdf.savefig(fig); plt.close(fig)
+    return buf.getvalue()
 
 
 if __name__ == "__main__":

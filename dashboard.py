@@ -572,16 +572,17 @@ tab0, tab1, tab2, tab_lt, tab3, tab4, tab5 = st.tabs([
 # ------------------------------------------------------------------------------
 # Planned data collection schedule (reference only)
 # ------------------------------------------------------------------------------
-# Same three time slots at every location, so locations can be compared fairly.
-# One phone and laptop cannot be in three places at once, so each location is done on its own day: all three slots, morning to evening.
+# Same four time slots at every location, so locations can be compared fairly.
+# One phone and laptop cannot be in three places at once, so each location is done on its own day: all four slots, morning to evening.
 SLOTS = [  # (TCP window, UDP window, scheduled condition, label used in the file name)
     ("9:50 AM - 10:40 AM", "10:40 AM - 11:30 AM", "High", "Morning"),
     ("12:30 PM - 1:20 PM", "1:20 PM - 2:10 PM", "Medium", "Afternoon"),
     ("3:10 PM - 4:00 PM", "4:00 PM - 4:50 PM", "High", "Evening"),
+    ("5:00 PM - 5:50 PM", "5:50 PM - 6:40 PM", "Low", "Night"),
 ]
 SCHEDULE = [
     (tcp_w if proto == "TCP" else udp_w, loc, cond, proto, f"{proto}_{loc}_{tag}_Run1 - 5")
-    for loc in ("Library", "Cafeteria", "Collage")   # one location per day, all three slots (morning to evening)
+    for loc in ("Library", "Cafeteria", "Collage")   # one location per day, all four slots (morning to evening)
     for tcp_w, udp_w, cond, tag in SLOTS
     for proto in ("TCP", "UDP")
 ]
@@ -600,16 +601,16 @@ def schedule_df():
 # Progress tracker + location/time analysis helpers
 # ------------------------------------------------------------------------------
 RUNS_PER_SESSION = 5
-SLOT_TIMES = {"Morning": "9:50-11:30", "Afternoon": "12:30-2:10", "Evening": "3:10-4:50"}
+SLOT_TIMES = {"Morning": "9:50-11:30", "Afternoon": "12:30-2:10", "Evening": "3:10-4:50", "Night": "5:00-6:40"}
 SLOT_ORDER = [t[3] for t in SLOTS]
 SLOT_LABEL = {t: f"{t} ({SLOT_TIMES[t]})" for t in SLOT_ORDER}
 PLAN_LOCS = ["Library", "Cafeteria", "Collage"]
-RUN_FILE = re.compile(r"(TCP|UDP)_([A-Za-z]+)_(Morning|Afternoon|Evening|Midday|High2|High|Medium|Med)_Run(\d+)", re.I)
-_TAG_NORM = {"morning": "Morning", "afternoon": "Afternoon", "midday": "Afternoon", "evening": "Evening",
-             "high": "Morning", "med": "Afternoon", "medium": "Afternoon", "high2": "Evening"}  # old names still accepted
+RUN_FILE = re.compile(r"(TCP|UDP)_([A-Za-z]+)_(Morning|Afternoon|Evening|Night|Midday|High2|High|Medium|Med|Low)_Run(\d+)", re.I)
+_TAG_NORM = {"morning": "Morning", "afternoon": "Afternoon", "midday": "Afternoon", "evening": "Evening", "night": "Night",
+             "high": "Morning", "med": "Afternoon", "medium": "Afternoon", "high2": "Evening", "low": "Night"}  # old names still accepted
 
 def with_slots(df):
-  """Copy of df with a 'slot' column (Morning / Afternoon / Evening) read from the file name,
+  """Copy of df with a 'slot' column (Morning / Afternoon / Evening / Night) read from the file name,
   e.g. TCP_Library_Afternoon_Run3.pcapng -> Afternoon. Rows whose file name does not follow the naming get slot = None."""
   d = df.copy()
   files = d["file"].astype(str) if "file" in d.columns else pd.Series([""] * len(d), index=d.index)
@@ -766,7 +767,7 @@ with tab0:
   st.subheader("Planned data collection schedule")
   st.caption(
       "Table 1: Planned time window, location, scheduled network condition, protocol and file naming"
-      " for each test session (reference). Every location uses the same three time slots; each location is tested on its own day, from morning to evening. 'Detected' is decided automatically by pcap_metrics.py for each run"
+      " for each test session (reference). Every location uses the same four time slots; each location is tested on its own day, from morning to evening. 'Detected' is decided automatically by pcap_metrics.py for each run"
       " (see 'Master & split datasets')."
   )
   st.dataframe(schedule_df(), hide_index=True, **FULL)
@@ -1003,10 +1004,15 @@ with tab2:
   animated_ok = False
   if ac is not None and df_main is not None and cond_col in df_main.columns:
     metric_keys = {t: f.replace(".png", "") for t, f in metric_charts.items()}
-    pick = st.radio("Metric", list(metric_keys), horizontal=True, key="bar_metric")
+    pick = st.radio("Metric", list(metric_keys), horizontal=True, key="bar_metric", help=ac.metric_help_text())
     try:
       show_html(ac.bar_card(df_main, cond_col, metric_keys[pick]), 520)
       animated_ok = True
+      with st.expander("Quick analysis of this chart", expanded=True):
+        try:
+          st.markdown(ac.bar_analysis(df_main, cond_col, metric_keys[pick]))
+        except Exception as e:
+          st.caption(f"Analysis unavailable: {e}")
     except Exception as e:
       st.warning(f"Animated chart unavailable: {e}")
 
@@ -1039,7 +1045,7 @@ with tab_lt:
   else:
     dd = with_slots(df_main)
     avail = {lab: c for c, lab in METRIC_LABELS.items() if c in dd.columns and pd.to_numeric(dd[c], errors="coerce").notna().any()}
-    mlabel = st.selectbox("Metric", list(avail), key="lt_metric")
+    mlabel = st.selectbox("Metric", list(avail), key="lt_metric", help=(ac.metric_help_text() if ac is not None else None))
     col = avail[mlabel]
     dd[col] = pd.to_numeric(dd[col], errors="coerce")
     dd = dd[dd[col].notna()]

@@ -1106,29 +1106,53 @@ with tab_lt:
 
     # ---- 2) time of day ----
     st.markdown("#### Compare times of day")
-    st.caption("Mean per time slot (from the file name, e.g. TCP_Library_Afternoon_Run3) for each location.")
+    st.caption("Every run is plotted at its real clock time. Shaded bands are the planned time slots; ticks are every 30 minutes. "
+               "Hover a point for the date, time, run and condition.")
     tdd = dd[dd["slot"].isin(SLOT_ORDER)].copy()
     if tdd.empty:
       st.info("No runs with file names in the format PROTOCOL_Location_Slot_RunN yet, so the time slot is unknown.")
     else:
       pick_p = st.radio("Protocol", ["TCP", "UDP"], horizontal=True, key="lt_proto")
       tdd = tdd[tdd["protocol"] == pick_p]
+      tdd["clock"] = pd.to_datetime("2000-01-01 " + tdd["time"].astype(str).str.strip(), errors="coerce")
+      tdd = tdd.dropna(subset=["clock"]).sort_values("clock")
       if tdd.empty:
-        st.info(f"No {pick_p} runs yet.")
+        st.info(f"No {pick_p} runs with a valid time yet.")
       else:
-        tdd["Time slot"] = tdd["slot"].map(SLOT_LABEL)
-        tg = mean_ci_table(tdd, col, ["location", "Time slot"])
-        order = [SLOT_LABEL[t] for t in SLOT_ORDER if SLOT_LABEL[t] in set(tg["Time slot"])]
+        def _t(h, m): return pd.Timestamp(f"2000-01-01 {h:02d}:{m:02d}")
+        win = {"Morning": (_t(9, 50), _t(11, 30)), "Afternoon": (_t(12, 30), _t(14, 10)), "Evening": (_t(15, 10), _t(16, 50))}
+        bands = pd.DataFrame([{"start": a_, "end": b_, "mid": a_ + (b_ - a_) / 2, "label": f"{k} {SLOT_TIMES[k]}"} for k, (a_, b_) in win.items()])
+        lo = min(tdd["clock"].min(), bands["start"].min()) - pd.Timedelta(minutes=15)
+        hi = max(tdd["clock"].max(), bands["end"].max()) + pd.Timedelta(minutes=15)
+        dom = alt.Scale(domain=[alt.DateTime(year=2000, month=1, date=1, hours=lo.hour, minutes=lo.minute),
+                                alt.DateTime(year=2000, month=1, date=1, hours=hi.hour, minutes=hi.minute)])
         loc_scale = alt.Scale(domain=list(COLORS), range=list(COLORS.values()))
-        line = alt.Chart(tg).mark_line(point=alt.OverlayMarkDef(size=90, filled=True), strokeWidth=3).encode(
-            x=alt.X("Time slot:N", sort=order, title=None, axis=alt.Axis(labelAngle=-20)),
-            y=alt.Y("mean:Q", title=mlabel, scale=alt.Scale(zero=False)),
+        _t0 = lo.ceil("30min")
+        ticks30 = [alt.DateTime(year=2000, month=1, date=1, hours=x.hour, minutes=x.minute) for x in pd.date_range(_t0, hi, freq="30min")]
+        rect = alt.Chart(bands).mark_rect(opacity=0.13, color="#c9c9e8").encode(x=alt.X("start:T", scale=dom), x2="end:T")
+        lab = alt.Chart(bands).mark_text(baseline="top", dy=4, fontSize=11, color="#e6e6f5").encode(x=alt.X("mid:T", scale=dom), text="label:N", y=alt.value(0))
+        tdd["Time"] = tdd["clock"].dt.strftime("%H:%M")
+        tt = [alt.Tooltip("location:N"), alt.Tooltip("date:N", title="Date"), alt.Tooltip("Time:N"), alt.Tooltip("run:Q", title="Run"),
+              alt.Tooltip(f"{col}:Q", title=mlabel, format=".3f"), alt.Tooltip(f"{cond_col}:N", title="Condition")]
+        lines = alt.Chart(tdd).mark_line(point=alt.OverlayMarkDef(size=70, filled=True), strokeWidth=2).encode(
+            x=alt.X("clock:T", scale=dom, title="Time of day (HH:MM)", axis=alt.Axis(format="%H:%M", labelAngle=-45, values=ticks30)),
+            y=alt.Y(f"{col}:Q", title=mlabel, scale=alt.Scale(zero=False)),
             color=alt.Color("location:N", scale=loc_scale, title="Location"),
-            tooltip=["location", "Time slot", alt.Tooltip("mean:Q", format=".2f"), "count"],
-        )
-        st.altair_chart(style_chart(line.properties(height=340)), theme=None, **FULL)
-        pivot = tg.pivot(index="Time slot", columns="location", values="mean").reindex(order).round(3)
-        st.dataframe(pivot.reset_index(), hide_index=True, **FULL)
+            order="clock:T", tooltip=tt)
+        st.altair_chart(style_chart(alt.layer(rect, lines, lab).properties(height=380)), theme=None, **FULL)
+        # mean per planned window (TCP and UDP have their own window inside each slot)
+        rows = []
+        for tcp_w, udp_w, _, tag in SLOTS:
+          g = tdd[tdd["slot"] == tag]
+          row = {"Planned window": f"{tag} ({tcp_w if pick_p == 'TCP' else udp_w})"}
+          for l_ in sorted(tdd["location"].unique(), key=lambda x: (x not in PLAN_LOCS, PLAN_LOCS.index(x) if x in PLAN_LOCS else 0)):
+            v = g[g["location"] == l_][col]
+            row[l_] = f"{v.mean():.3f} (n={len(v)})" if len(v) else "-"
+          rows.append(row)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, **FULL)
+        with st.expander("Run-by-run times"):
+          show = tdd[["location", "slot", "date", "Time", "run", col, cond_col]].rename(columns={"slot": "Slot", "date": "Date", "run": "Run", col: mlabel, cond_col: "Condition"})
+          st.dataframe(show.sort_values(["location", "Date", "Time"]), hide_index=True, **FULL)
 
 with tab3:
   col1, col2 = st.columns(2)

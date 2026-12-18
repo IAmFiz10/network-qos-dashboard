@@ -1,8 +1,0 @@
-date,time,location,scheduled_condition,detected_condition,protocol,run,throughput_mbps,latency_ms,jitter_ms,packet_loss_pct,retransmissions,packets,duration_s,file,note
-6/11/2026,10:52,Collage,High,Medium,TCP,1,7.861,47.241,9.537,0,8714,427065,662.72,TCP_Collage_Morning_Run1.pcapng,
-6/11/2026,14:48,Collage,High,Medium,TCP,1,8.303,35.086,10.395,0,7415,541080,601.18,TCP_Collage_Evening_Run1.pcapng,
-1/12/2026,15:01,Cafeteria,High,Medium,UDP,2,10.287,37.4,0.591,1.413,0,513690,600.04,UDP_Cafeteria_Evening_Run2.pcapng,
-1/12/2026,15:25,Cafeteria,High,Medium,UDP,3,10.287,37.4,0.55,1.32,0,470463,600.51,UDP_Cafeteria_Evening_Run3.pcapng,
-1/12/2026,15:57,Cafeteria,High,Medium,UDP,4,10.287,37.4,0.459,2.32,0,513698,600.03,UDP_Cafeteria_Evening_Run4.pcapng,
-1/12/2026,16:22,Cafeteria,High,Medium,UDP,5,10.284,37.4,2.864,2.34,0,513560,600.03,UDP_Cafeteria_Evening_Run5.pcapng,
-1/12/2026,16:46,Cafeteria,High,Medium,UDP,6,10.287,37.4,0.98,1.308,0,513690,600.03,UDP_Cafeteria_Evening_Run6.pcapng,

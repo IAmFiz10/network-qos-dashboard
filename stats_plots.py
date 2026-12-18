@@ -15,6 +15,8 @@ METRICS = {"throughput_mbps": "Throughput (Mbps)", "latency_ms": "Latency (ms)",
            "jitter_ms": "Jitter (ms)", "packet_loss_pct": "Packet loss (%)",
            "retransmissions": "Retransmissions (count)"}
 ORDER = ["Low", "Medium", "High"]
+# planned time slots: start h, start m, end h, end m, label
+SLOT_WINDOWS = {"Morning": (9, 50, 11, 30, "9:50-11:30"), "Afternoon": (12, 30, 14, 10, "12:30-2:10"), "Evening": (15, 10, 16, 50, "3:10-4:50")}
 
 def ci95(x):
     x = x.dropna()
@@ -88,7 +90,7 @@ def plot_timeline(df, col_name):
                            marker=mk, s=sz, alpha=0.9, edgecolors='black',
                            linewidths=1.2, zorder=zo)
 
-        ax.set_title(f"Network Congestion Timeline: {loc}", fontweight='bold', fontsize=12)
+        ax.set_title(f"Network Congestion Timeline: {loc}", fontweight='bold', fontsize=12, pad=26)
         ax.set_ylabel("Throughput (Mbps)", fontweight='bold')
         ax.grid(True, linestyle=':', alpha=0.4)
 
@@ -113,12 +115,23 @@ def plot_timeline(df, col_name):
             mid = t_min + (t_max - t_min) / 2
             t_min, t_max = mid - pd.Timedelta(hours=1), mid + pd.Timedelta(hours=1)
         ax.set_xlim(t_min, t_max)
+        # planned time slots (shaded bands) so every point can be read against the schedule
+        for tag, (h0, m0, h1, m1, lab) in SLOT_WINDOWS.items():
+            s0 = pd.Timestamp('2000-01-01') + pd.Timedelta(hours=h0, minutes=m0)
+            s1 = pd.Timestamp('2000-01-01') + pd.Timedelta(hours=h1, minutes=m1)
+            if s1 > t_min and s0 < t_max:
+                a_, b_ = max(s0, t_min), min(s1, t_max)
+                ax.axvspan(a_, b_, color='#8888aa', alpha=0.10, zorder=0)
+                ax.text(a_ + (b_ - a_) / 2, 1.01, f"{tag} {lab}", transform=ax.get_xaxis_transform(),
+                        ha='center', va='bottom', fontsize=8, color='#555555')
+        ax.xaxis.set_minor_locator(mdates.MinuteLocator(byminute=[0, 30]))
+        ax.tick_params(axis='x', which='minor', length=3)
         span_h = (t_max - t_min) / pd.Timedelta(hours=1)
         ax.xaxis.set_major_locator(mdates.HourLocator(interval=1 if span_h <= 7 else 2))
         ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
         plt.setp(ax.xaxis.get_majorticklabels(), rotation=45, ha='right')
 
-    axes[-1].set_xlabel("Time of Day (Hour:Minute)", fontweight='bold')
+    axes[-1].set_xlabel("Time of Day (Hour:Minute, ticks every 30 minutes)", fontweight='bold')
 
     os.makedirs("charts", exist_ok=True)
     fig.tight_layout()

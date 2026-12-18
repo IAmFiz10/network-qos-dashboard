@@ -28,6 +28,8 @@ import numpy as np
 import pandas as pd
 
 ORDER = ["Low", "Medium", "High"]
+# planned time slots (minutes after midnight): start, end, label
+SLOT_WINDOWS = {"Morning": (590, 690, "9:50-11:30 AM"), "Afternoon": (750, 850, "12:30-2:10 PM"), "Evening": (910, 1010, "3:10-4:50 PM")}
 COND_COLORS = {"Low": "#2ca02c", "Medium": "#ff7f0e", "High": "#d62728"}
 METRICS = {"throughput_mbps": ("Throughput", "Mbps", 2),
            "latency_ms": ("Latency", "ms", 1),
@@ -193,11 +195,23 @@ def line_card(df, col_name="detected_condition", location="Collage",
         for v in yt)
 
     span_h = (xmax - xmin) / 60
-    hstep = 1 if span_h <= 7 else 2
+    lab_step = 30 if span_h <= 5 else (60 if span_h <= 10 else 120)      # minutes between written labels
     xl = ""
-    for hr in range(math.ceil(xmin / 60), math.floor(xmax / 60) + 1):
-        if hr % hstep == 0:
-            xl += f'<text class="tick" x="{sx(hr * 60):.1f}" y="{B + 30}" text-anchor="middle">{hr:02d}:00</text>'
+    t0 = int(math.ceil(xmin / 30.0) * 30)
+    for m in range(t0, int(xmax) + 1, 30):                               # small tick every 30 minutes
+        major = (m % lab_step == 0)
+        xl += (f'<line x1="{sx(m):.1f}" x2="{sx(m):.1f}" y1="{B}" y2="{B + (7 if major else 4)}" stroke="#9a9ac0" stroke-width="1"/>')
+        if major:
+            xl += f'<text class="tick" x="{sx(m):.1f}" y="{B + 22}" text-anchor="middle">{m // 60:02d}:{m % 60:02d}</text>'
+    # shaded bands = planned time slots
+    bands = ""
+    for tag, (s0, s1, lab) in SLOT_WINDOWS.items():
+        a, b = max(s0, xmin), min(s1, xmax)
+        if b <= a:
+            continue
+        bands += (f'<rect x="{sx(a):.1f}" y="{T}" width="{sx(b) - sx(a):.1f}" height="{B - T}" fill="#14142b" opacity=".07"/>'
+                  f'<text class="tick sub" x="{(sx(a) + sx(b)) / 2:.1f}" y="{T - 8}" text-anchor="middle">{tag} {lab}</text>')
+    grid = bands + grid
 
     lx, ly = pts[-1]
     last_cond = d[col_name].iloc[-1]
@@ -205,7 +219,7 @@ def line_card(df, col_name="detected_condition", location="Collage",
     if show_points:
         for (x, y), (_, r) in zip(pts, d.iterrows()):
             c = COND_COLORS[r[col_name]]
-            tip = html.escape(f"{int(r['minute'] // 60):02d}:{int(r['minute'] % 60):02d} · {r['protocol']} run {int(r['run'])} · "
+            tip = html.escape(f"{r['datetime']:%d/%m/%Y} {int(r['minute'] // 60):02d}:{int(r['minute'] % 60):02d} · {r['protocol']} run {int(r['run'])} · "
                               f"{_fmt(r[metric], dec)} {unit} · {r[col_name]}")
             pts_svg += (f'<g class="pt"><circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="{c}" stroke="#14142b" stroke-width=".8"/>'
                         f'<circle cx="{x:.1f}" cy="{y:.1f}" r="10" fill="transparent"><title>{tip}</title></circle></g>')
@@ -230,6 +244,7 @@ def line_card(df, col_name="detected_condition", location="Collage",
 .enddot{fill:#fff;stroke:#14142b;stroke-width:2}
 .drop,.enddot{transform-box:fill-box;transform-origin:50% 100%}
 .enddot{transform-origin:50% 50%}
+.tick.sub{font-size:9.5px;fill:#6f6f8f}
 /* ---- entrance (plays once, then stays) ---- */
 .card.play{animation:cardOpen .95s cubic-bezier(.22,1,.36,1) both}
 @keyframes cardOpen{
@@ -267,7 +282,7 @@ def line_card(df, col_name="detected_condition", location="Collage",
    <g class="xl">{xl}</g>
   </svg>
   <div class="legend">{legend}</div>
-  <div class="note">Runs from all capture dates ({n_days} days) are pooled and plotted by time of day. Curve is smoothed for display; hover a dot for the exact run.</div>
+  <div class="note">Runs from all capture dates ({n_days} days) are pooled and plotted by time of day. Shaded bands are the planned time slots, small ticks are every 30 minutes. Curve is smoothed for display; hover a dot for the exact date, time and run.</div>
  </div>
  <button class="replay" id="replay">&#8635; Replay</button>
 </div>"""

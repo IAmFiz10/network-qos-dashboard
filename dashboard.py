@@ -559,6 +559,21 @@ if n_runs and "location" in df_main.columns:
 # ==============================================================================
 # TABS
 # ==============================================================================
+@st.cache_data(show_spinner="Preparing PDF...")
+def _pdf_bytes(kind, metric, csv_text, cond_col_name):
+  """PDF/ZIP downloads are built once per data set and cached, so the dashboard stays fast."""
+  import io as _io
+  d_ = pd.read_csv(_io.StringIO(csv_text))
+  ms = None if metric == "ALL" else [metric]
+  if kind == "bars":
+    return ac.analysis_pdf(d_, cond_col_name, ms)
+  if kind == "time":
+    return ac.time_analysis_pdf(d_, cond_col_name, ms)
+  if kind == "full":
+    return ac.full_analysis_pdf(d_, cond_col_name, ms)
+  return ac.analysis_zip(d_, cond_col_name, ms)
+
+
 tab0, tab1, tab2, tab_lt, tab3, tab4, tab5 = st.tabs([
     "Architecture & data collection",
     "Congestion timeline",
@@ -1020,9 +1035,9 @@ with tab2:
           st.caption(f"Analysis unavailable: {e}")
         try:
           dl1, dl2 = st.columns(2)
-          dl1.download_button("Download chart + analysis (PDF)", data=ac.analysis_pdf(df_main, cond_col, [metric_keys[pick]]),
+          dl1.download_button("Download chart + analysis (PDF)", data=_pdf_bytes("bars", metric_keys[pick], df_main.to_csv(index=False), cond_col),
                               file_name=f"analysis_{metric_keys[pick]}.pdf", mime="application/pdf", key="dl_pdf_one")
-          dl2.download_button("Download all 5 metrics (PDF)", data=ac.analysis_pdf(df_main, cond_col),
+          dl2.download_button("Download all 5 metrics (PDF)", data=_pdf_bytes("bars", "ALL", df_main.to_csv(index=False), cond_col),
                               file_name="analysis_tcp_vs_udp_all_metrics.pdf", mime="application/pdf", key="dl_pdf_all")
         except Exception as e:
           st.caption(f"PDF export unavailable: {e}")
@@ -1172,6 +1187,26 @@ with tab_lt:
             row[l_] = f"{v.mean():.3f} (n={len(v)})" if len(v) else "-"
           rows.append(row)
         st.dataframe(pd.DataFrame(rows), hide_index=True, **FULL)
+        with st.expander("Analysis of this time chart (TCP and UDP)", expanded=True):
+          try:
+            st.markdown(ac.time_analysis(df_main, cond_col, col))
+          except Exception as e:
+            st.caption(f"Analysis unavailable: {e}")
+        try:
+          _csv = df_main.to_csv(index=False)
+          st.markdown("**Download the time analysis (PDF)**")
+          _b1, _b2 = st.columns(2)
+          _b1.download_button("This metric (PDF)", data=_pdf_bytes("time", col, _csv, cond_col),
+                              file_name=f"time_analysis_{col}.pdf", mime="application/pdf", key="dl_time_one")
+          _b2.download_button("All 5 metrics, one PDF", data=_pdf_bytes("time", "ALL", _csv, cond_col),
+                              file_name="time_analysis_all_metrics.pdf", mime="application/pdf", key="dl_time_all")
+          _b3, _b4 = st.columns(2)
+          _b3.download_button("Everything in ONE PDF (charts + time analysis)", data=_pdf_bytes("full", "ALL", _csv, cond_col),
+                              file_name="tcp_udp_full_analysis.pdf", mime="application/pdf", key="dl_full")
+          _b4.download_button("All as SEPARATE PDFs (ZIP)", data=_pdf_bytes("zip", "ALL", _csv, cond_col),
+                              file_name="tcp_udp_analysis_separate_pdfs.zip", mime="application/zip", key="dl_zip")
+        except Exception as e:
+          st.caption(f"PDF export unavailable: {e}")
         with st.expander("Run-by-run times"):
           show = tdd[["location", "slot", "date", "Time", "run", col, cond_col]].rename(columns={"slot": "Slot", "date": "Date", "run": "Run", col: mlabel, cond_col: "Condition"})
           st.dataframe(show.sort_values(["location", "Date", "Time"]), hide_index=True, **FULL)

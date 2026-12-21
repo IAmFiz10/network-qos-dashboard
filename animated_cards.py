@@ -580,6 +580,116 @@ def bar_card(df, col_name="detected_condition", metric="throughput_mbps"):
     return f"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><style>{css}</style><noscript><style>.card{{visibility:visible!important}}</style></noscript></head><body>{body}{_REPLAY_JS}</body></html>"
 
 
+# ----------------------------------------------------------------------------------- analysis of the time-of-day chart
+_SLOT_REASON = {
+    "Morning": ("the morning lecture period, when many students are online at the same time: Google Classroom, video lectures and online "
+                "meetings, opening learning websites and downloading notes as classes start"),
+    "Afternoon": ("the midday break, when students move between classes, the cafeteria and the library and use the Wi-Fi for social media, "
+                  "short videos and messaging, so many devices are active together"),
+    "Evening": ("the time after classes, when students download files, upload assignments and stream videos or play games, often with "
+                "more than one device per person on the same access point"),
+}
+_SLOTS3 = ["Morning", "Afternoon", "Evening"]
+
+
+def _flat(a, b, dec):
+    return abs(a - b) <= max(0.5 * 10 ** (-dec), 0.10 * max(abs(a), abs(b)))
+
+
+def time_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
+    """Plain-language analysis (markdown) of the time-of-day chart for one metric: what the chart shows, where the spikes are,
+    and the possible reasons (campus activity at that time). Written from the data in df."""
+    name, unit, dec = METRICS[metric]
+    d = _prep(df, col_name)
+    d = d[d[col_name].isin(ORDER)].copy()
+    if d.empty or metric not in d.columns or "file" not in d.columns:
+        return "No data to analyse yet."
+    d["slot"] = d["file"].astype(str).str.extract(_SLOT_RE, expand=False).str.title()
+    d = d[d["slot"].isin(_SLOTS3)]
+    if d.empty:
+        return "No runs with a time slot in the file name yet."
+    f = lambda v: _fmt(v, dec)
+    protos = ["TCP"] if metric == "retransmissions" else ["TCP", "UDP"]
+    hb = metric in HIGHER_BETTER
+    lines = [f"**What the time chart shows ({name})**"]
+
+    # 1) all locations together, per protocol
+    worst_pooled = {}
+    for p in protos:
+        g = d[d["protocol"] == p].groupby("slot")[metric].mean().reindex(_SLOTS3).dropna()
+        if len(g) < 2:
+            continue
+        best = g.idxmax() if hb else g.idxmin(); worst = g.idxmin() if hb else g.idxmax()
+        if _flat(g[best], g[worst], dec):
+            lines.append(f"- **{p}** (all locations): about the same in every time slot ({f(g.mean())} {unit}).")
+        else:
+            worst_pooled[p] = worst
+            lines.append(f"- **{p}** (all locations): best in the {best} ({f(g[best])} {unit}), weakest in the {worst} ({f(g[worst])} {unit}).")
+
+    # 2) per location
+    for loc in sorted(d["location"].unique()):
+        parts = []
+        for p in protos:
+            g = d[(d["location"] == loc) & (d["protocol"] == p)].groupby("slot")[metric].mean().reindex(_SLOTS3).dropna()
+            if len(g) < 2:
+                continue
+            best = g.idxmax() if hb else g.idxmin(); worst = g.idxmin() if hb else g.idxmax()
+            if not _flat(g[best], g[worst], dec):
+                parts.append(f"{p} weakest in the {worst} ({f(g[worst])} {unit}) and best in the {best} ({f(g[best])} {unit})")
+        if parts:
+            lines.append(f"- **{loc}**: " + "; ".join(parts) + ".")
+
+    # 3) do TCP and UDP agree?
+    if len(worst_pooled) == 2 and metric != "latency_ms":
+        if worst_pooled["TCP"] == worst_pooled["UDP"]:
+            lines.append(f"- TCP and UDP are both weakest in the {worst_pooled['TCP']}, so the time of day affects both protocols.")
+        else:
+            lines.append(f"- TCP is weakest in the {worst_pooled['TCP']} but UDP in the {worst_pooled['UDP']}, so the protocol behaviour "
+                         "matters as much as the time of day.")
+
+    # 4) spikes = Medium / High runs with their times
+    cong = d[d[col_name].isin(["High", "Medium"])]
+    slot_count = {}
+    if len(cong):
+        lines.append("- **Congestion spikes (Medium and High runs)**:")
+        for (loc, p, cond), g in cong.groupby(["location", "protocol", col_name]):
+            times = list(g["time"].astype(str).sort_values())
+            shown = ", ".join(times[:6]) + (" ..." if len(times) > 6 else "")
+            lines.append(f"   - {cond} at {loc} ({p}): {len(g)} run(s) at {shown}.")
+            for sl in g["slot"]:
+                slot_count[sl] = slot_count.get(sl, 0) + (2 if cond == "High" else 1)
+    else:
+        lines.append("- No Medium or High congestion runs, so there is no spike in this data.")
+
+    # 5) possible reasons
+    lines.append("")
+    lines.append("**Why it may happen (possible reasons, not measured in this study)**")
+    if slot_count:
+        for sl in sorted(slot_count, key=slot_count.get, reverse=True)[:2]:
+            lines.append(f"- {sl}: " + _SLOT_REASON[sl][0].upper() + _SLOT_REASON[sl][1:] + ".")
+        for loc in sorted(cong["location"].unique()):
+            g_ = cong[cong["location"] == loc]
+            strong = (g_[col_name] == "High").any() or g_.groupby("slot").size().max() >= 2
+            if loc in _LOC_REASON and strong:
+                lines.append(f"- {loc}: {_LOC_REASON[loc]}.")
+    else:
+        lines.append("- No spike was detected, so the network handled the 10 Mbps test at every time slot.")
+    lines.append("- UDP has no congestion control, so when many users share the access point it keeps sending and the lost packets show "
+                 "as packet loss and jitter; TCP slows down and re-sends, so its throughput dips and its retransmissions rise.")
+    if metric == "latency_ms":
+        lines.append("- Note: UDP latency is the average of a ping test entered once per session, not measured in every run, so its line moves "
+                     "in steps and cannot show a spike in a single run.")
+    lines.append("")
+    lines.append("**How to confirm the reason**")
+    lines.append("- Ask ICT for the number of connected devices and the traffic of the access point at these times, or look at the domains in the "
+                 "Wireshark capture (for example Google Classroom, YouTube or file-download sites) to see what the students were doing.")
+    small = [f"{p} {c}" for p in protos for c in ORDER if 0 < len(d[(d['protocol'] == p) & (d[col_name] == c)]) < 5]
+    if small:
+        lines.append("")
+        lines.append("_Caution: the Medium and High groups are small, so treat these as indications, not proof._")
+    return "\n".join(lines)
+
+
 # ----------------------------------------------------------------------------------- PDF export of the analysis
 def _plain(md):
     """markdown -> (text, is_heading) lines for the PDF"""
@@ -596,7 +706,8 @@ def _plain(md):
     return out
 
 
-def analysis_pdf(df, col_name="detected_condition", metrics=None, title="TCP vs UDP - chart and quick analysis", chart_dir="charts"):
+def analysis_pdf(df, col_name="detected_condition", metrics=None, title="TCP vs UDP - chart and quick analysis", chart_dir="charts",
+                 sections=("bars",)):
     """Return the static chart + quick analysis of one or more metrics as PDF bytes (matplotlib only).
     The static chart is charts/<metric>.png made by stats_plots.py; if it is missing the chart is drawn from the data."""
     import io
@@ -631,54 +742,168 @@ def analysis_pdf(df, col_name="detected_condition", metrics=None, title="TCP vs 
             name, unit, dec = METRICS[metric]
             locs = ", ".join(sorted(d0["location"].unique())) if len(d0) else "-"
             header = f"{name} ({unit})  |  {len(d0)} runs  |  {locs}  |  generated {datetime.now():%d/%m/%Y %H:%M}"
-            fig = new_page(pdf, header)
-            y_top = 0.90
-            img_path = os.path.join(chart_dir, f"{metric}.png")
-            if os.path.exists(img_path):
-                img = plt.imread(img_path)
-                ih, iw = img.shape[0], img.shape[1]
-                wfrac = 0.82; hfrac = min(wfrac * (A4[0] / A4[1]) * ih / iw, 0.30); wfrac = hfrac / ((A4[0] / A4[1]) * ih / iw)
-                ax = fig.add_axes([0.5 - wfrac / 2, y_top - hfrac, wfrac, hfrac]); ax.imshow(img); ax.axis("off")
-                y = y_top - hfrac - 0.035
-            else:
-                ax = fig.add_axes([0.10, 0.70, 0.84, 0.19])
-                w = 0.34
-                for j, (proto, colr) in enumerate((("TCP", "#4b2ff0"), ("UDP", "#a99bfa"))):
-                    vals, ns = [], []
-                    for cond in ORDER:
-                        s_ = d0[(d0[col_name] == cond) & (d0["protocol"] == proto)][metric].dropna() if metric in d0.columns else []
-                        vals.append(float(s_.mean()) if len(s_) else 0.0); ns.append(len(s_))
-                    xs = [i + (j - 0.5) * w for i in range(3)]
-                    ax.bar(xs, vals, w, color=colr, label=proto)
-                    for x, v, n in zip(xs, vals, ns):
-                        ax.text(x, v, _fmt(v, dec) if n else "no data", ha="center", va="bottom", fontsize=7.5)
-                ax.set_xticks(range(3)); ax.set_xticklabels(ORDER, fontsize=8)
-                ax.set_ylabel(f"{name} ({unit})", fontsize=8)
-                ax.spines[["top", "right"]].set_visible(False); ax.yaxis.grid(True, color="#e6e6f0"); ax.set_axisbelow(True)
-                ax.legend(frameon=False, fontsize=8, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2); ax.margins(y=0.14)
-                y = 0.64
-            fig.text(0.07, y, "What is " + name.lower() + "?", fontsize=10, fontweight="bold"); y -= 0.020
-            body = [(ln, False) for ln in textwrap.wrap(re.sub(r"<[^>]+>", "", METRIC_INFO[metric][1]), 105)] + [("", False)]
-            for text, head in _plain(bar_analysis(df, col_name, metric)):
-                bullet = text.startswith("\u2022") or text.startswith("-")
-                sub = text.startswith("   ")
-                t = text.strip()
-                if sub:
-                    t = "- " + t.lstrip("- ")
-                wrapped = textwrap.wrap(t, 100 if sub else (104 if bullet else 108)) or [""]
-                for i, ln in enumerate(wrapped):
-                    body.append(((("      " if sub else "") + ("    " if (i and bullet) else "") + ln), head))
-            for text, head in body:
-                if y < 0.06:
-                    pdf.savefig(fig); plt.close(fig)
-                    fig = new_page(pdf, header + "  (continued)"); y = 0.90
-                if text == "":
-                    y -= 0.008; continue
-                fig.text(0.07, y, text, fontsize=9.2 if head else 8.6, fontweight="bold" if head else "normal",
-                         color="#14142b" if head else "#222233")
-                y -= 0.0165
-            pdf.savefig(fig); plt.close(fig)
+            if "bars" in sections:
+                fig = new_page(pdf, header)
+                y_top = 0.90
+                img_path = os.path.join(chart_dir, f"{metric}.png")
+                if os.path.exists(img_path):
+                    img = plt.imread(img_path)
+                    ih, iw = img.shape[0], img.shape[1]
+                    wfrac = 0.82; hfrac = min(wfrac * (A4[0] / A4[1]) * ih / iw, 0.30); wfrac = hfrac / ((A4[0] / A4[1]) * ih / iw)
+                    ax = fig.add_axes([0.5 - wfrac / 2, y_top - hfrac, wfrac, hfrac]); ax.imshow(img); ax.axis("off")
+                    y = y_top - hfrac - 0.035
+                else:
+                    ax = fig.add_axes([0.10, 0.70, 0.84, 0.19])
+                    w = 0.34
+                    for j, (proto, colr) in enumerate((("TCP", "#4b2ff0"), ("UDP", "#a99bfa"))):
+                        vals, ns = [], []
+                        for cond in ORDER:
+                            s_ = d0[(d0[col_name] == cond) & (d0["protocol"] == proto)][metric].dropna() if metric in d0.columns else []
+                            vals.append(float(s_.mean()) if len(s_) else 0.0); ns.append(len(s_))
+                        xs = [i + (j - 0.5) * w for i in range(3)]
+                        ax.bar(xs, vals, w, color=colr, label=proto)
+                        for x, v, n in zip(xs, vals, ns):
+                            ax.text(x, v, _fmt(v, dec) if n else "no data", ha="center", va="bottom", fontsize=7.5)
+                    ax.set_xticks(range(3)); ax.set_xticklabels(ORDER, fontsize=8)
+                    ax.set_ylabel(f"{name} ({unit})", fontsize=8)
+                    ax.spines[["top", "right"]].set_visible(False); ax.yaxis.grid(True, color="#e6e6f0"); ax.set_axisbelow(True)
+                    ax.legend(frameon=False, fontsize=8, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2); ax.margins(y=0.14)
+                    y = 0.64
+                fig.text(0.07, y, "What is " + name.lower() + "?", fontsize=10, fontweight="bold"); y -= 0.020
+                body = [(ln, False) for ln in textwrap.wrap(re.sub(r"<[^>]+>", "", METRIC_INFO[metric][1]), 105)] + [("", False)]
+                for text, head in _plain(bar_analysis(df, col_name, metric)):
+                    bullet = text.startswith("\u2022") or text.startswith("-")
+                    sub = text.startswith("   ")
+                    t = text.strip()
+                    if sub:
+                        t = "- " + t.lstrip("- ")
+                    wrapped = textwrap.wrap(t, 100 if sub else (104 if bullet else 108)) or [""]
+                    for i, ln in enumerate(wrapped):
+                        body.append(((("      " if sub else "") + ("    " if (i and bullet) else "") + ln), head))
+                for text, head in body:
+                    if y < 0.06:
+                        pdf.savefig(fig); plt.close(fig)
+                        fig = new_page(pdf, header + "  (continued)"); y = 0.90
+                    if text == "":
+                        y -= 0.008; continue
+                    fig.text(0.07, y, text, fontsize=9.2 if head else 8.6, fontweight="bold" if head else "normal",
+                             color="#14142b" if head else "#222233")
+                    y -= 0.0165
+                pdf.savefig(fig); plt.close(fig)
+            if "time" in sections:
+                _time_pages(pdf, new_page, d0, df, col_name, metric, header)
     return buf.getvalue()
+
+
+def _write_lines(pdf, new_page, fig, y, header, md):
+    """write markdown-ish text on the page, continuing on new pages when full"""
+    import textwrap
+    body = []
+    for text, head in _plain(md):
+        bullet = text.startswith("\u2022") or text.startswith("-")
+        sub = text.startswith("   ")
+        t = text.strip()
+        if sub:
+            t = "- " + t.lstrip("- ")
+        for i, ln in enumerate(textwrap.wrap(t, 100 if sub else (104 if bullet else 108)) or [""]):
+            body.append((("      " if sub else "") + ("    " if (i and bullet) else "") + ln, head))
+    import matplotlib.pyplot as plt
+    for text, head in body:
+        if y < 0.06:
+            pdf.savefig(fig); plt.close(fig)
+            fig = new_page(pdf, header + "  (continued)"); y = 0.90
+        if text == "":
+            y -= 0.008; continue
+        fig.text(0.07, y, text, fontsize=9.2 if head else 8.6, fontweight="bold" if head else "normal",
+                 color="#14142b" if head else "#222233")
+        y -= 0.0165
+    return fig
+
+
+def _time_pages(pdf, new_page, d0, df, col_name, metric, header):
+    """page(s) with the time-of-day charts (metric vs clock time, congestion level per location) and the time analysis"""
+    import matplotlib.pyplot as plt
+    import matplotlib.dates as mdates
+    name, unit, dec = METRICS[metric]
+    d = d0.copy()
+    d["clock"] = pd.to_datetime("2000-01-01 " + d["time"].astype(str).str.strip(), errors="coerce")
+    d = d.dropna(subset=["clock"]).sort_values("clock")
+    fig = new_page(pdf, header + "  |  time of day")
+    if d.empty or metric not in d.columns:
+        fig.text(0.07, 0.85, "No runs with a valid time yet.", fontsize=10); pdf.savefig(fig); plt.close(fig); return
+    loc_col = {"Collage": "#10b981", "Library": "#0ea5e9", "Cafeteria": "#6b7280"}
+    cond_col_ = {"Low": "#2ca02c", "Medium": "#ff9f1c", "High": "#d62728"}
+    lvl = {"Low": 0, "Medium": 1, "High": 2}
+    T = lambda h, m: pd.Timestamp(f"2000-01-01 {h:02d}:{m:02d}")
+    wins = {"Morning": (T(9, 50), T(11, 30)), "Afternoon": (T(12, 30), T(14, 10)), "Evening": (T(15, 10), T(16, 50))}
+    lo = min(d["clock"].min(), T(9, 50)) - pd.Timedelta(minutes=15); hi = max(d["clock"].max(), T(16, 50)) + pd.Timedelta(minutes=15)
+    locs = [l for l in ("Library", "Cafeteria", "Collage") if l in set(d["location"])] + sorted(set(d["location"]) - {"Library", "Cafeteria", "Collage"})
+    protos = ["TCP"] if metric == "retransmissions" else ["TCP", "UDP"]
+
+    def fmt(ax, labels=True):
+        ax.set_xlim(lo, hi)
+        ax.xaxis.set_major_locator(mdates.HourLocator()); ax.xaxis.set_minor_locator(mdates.MinuteLocator(byminute=[0, 30]))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M")); ax.tick_params(axis="x", labelsize=7, which="both", labelbottom=labels)
+        ax.tick_params(axis="y", labelsize=7); ax.spines[["top", "right"]].set_visible(False)
+        for k, (a_, b_) in wins.items():
+            ax.axvspan(a_, b_, color="#8888aa", alpha=0.12, zorder=0)
+
+    top = 0.89; hh = 0.14
+    for i, p in enumerate(protos):
+        ax = fig.add_axes([0.10, top - hh - i * (hh + 0.035), 0.85, hh])
+        g = d[d["protocol"] == p]
+        for l in locs:
+            q = g[g["location"] == l]
+            if len(q):
+                ax.plot(q["clock"], q[metric], color=loc_col.get(l, "#888"), lw=1.2, zorder=2, label=l)
+                ax.scatter(q["clock"], q[metric], c=[cond_col_[c] for c in q[col_name]], s=[28 + 30 * lvl[c] for c in q[col_name]],
+                           edgecolors="#14142b", linewidths=0.5, zorder=3)
+        fmt(ax, labels=True); ax.set_ylabel(f"{name} ({unit})", fontsize=7)
+        ax.set_title(f"{p} - {name} per run at its clock time", fontsize=8.5, loc="left", pad=13)
+        ax.grid(True, axis="y", color="#e6e6f0", lw=0.6)
+        if i == 0:
+            for k, (a_, b_) in wins.items():
+                ax.text(a_ + (b_ - a_) / 2, 1.02, k, transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=6.5, color="#555")
+            ax.legend(frameon=False, fontsize=6.5, loc="upper right", ncol=3, bbox_to_anchor=(1.0, 1.28))
+    y_panels = top - len(protos) * (hh + 0.035) - 0.04
+    fig.text(0.10, y_panels + 0.012, "Congestion level over time (Low at the bottom, High at the top; circle = TCP, square = UDP)", fontsize=8, color="#444")
+    ph = 0.04
+    for j, l in enumerate(locs):
+        ax = fig.add_axes([0.10, y_panels - (j + 1) * (ph + 0.012), 0.85, ph])
+        for p, mk in (("TCP", "o"), ("UDP", "s")):
+            q = d[(d["location"] == l) & (d["protocol"] == p)]
+            if len(q):
+                ax.plot(q["clock"], q[col_name].map(lvl), color="#bbbbcc", lw=0.8, zorder=2)
+                ax.scatter(q["clock"], q[col_name].map(lvl), c=[cond_col_[c] for c in q[col_name]], marker=mk,
+                           s=[18 + 26 * lvl[c] for c in q[col_name]], edgecolors="#14142b", linewidths=0.4, zorder=3)
+        ax.set_ylim(-0.6, 2.6); ax.set_yticks([0, 1, 2]); ax.set_yticklabels(["Low", "Med", "High"])
+        ax.set_ylabel(l, rotation=0, ha="right", va="center", fontsize=7.5)
+        fmt(ax, labels=(j == len(locs) - 1))
+    y_text = y_panels - len(locs) * (ph + 0.012) - 0.045
+    fig = _write_lines(pdf, new_page, fig, y_text, header + "  |  time of day", time_analysis(df, col_name, metric))
+    pdf.savefig(fig); plt.close(fig)
+
+
+def time_analysis_pdf(df, col_name="detected_condition", metrics=None):
+    """Time-of-day charts + time analysis as PDF bytes (one page group per metric)."""
+    return analysis_pdf(df, col_name, metrics, title="TCP vs UDP - time-of-day analysis", sections=("time",))
+
+
+def full_analysis_pdf(df, col_name="detected_condition", metrics=None):
+    """Everything in ONE PDF: for each metric the bar chart + analysis and the time-of-day charts + analysis."""
+    return analysis_pdf(df, col_name, metrics, title="TCP vs UDP - chart and time analysis", sections=("bars", "time"))
+
+
+def analysis_zip(df, col_name="detected_condition", metrics=None):
+    """All analyses as SEPARATE PDF files inside one ZIP (two files per metric)."""
+    import io
+    import zipfile
+    bio = io.BytesIO()
+    with zipfile.ZipFile(bio, "w", zipfile.ZIP_DEFLATED) as z:
+        for m in (metrics or list(METRICS)):
+            z.writestr(f"chart_analysis_{m}.pdf", analysis_pdf(df, col_name, [m]))
+            z.writestr(f"time_analysis_{m}.pdf", time_analysis_pdf(df, col_name, [m]))
+    return bio.getvalue()
 
 
 if __name__ == "__main__":

@@ -1134,12 +1134,34 @@ with tab_lt:
         tdd["Time"] = tdd["clock"].dt.strftime("%H:%M")
         tt = [alt.Tooltip("location:N"), alt.Tooltip("date:N", title="Date"), alt.Tooltip("Time:N"), alt.Tooltip("run:Q", title="Run"),
               alt.Tooltip(f"{col}:Q", title=mlabel, format=".3f"), alt.Tooltip(f"{cond_col}:N", title="Condition")]
-        lines = alt.Chart(tdd).mark_line(point=alt.OverlayMarkDef(size=70, filled=True), strokeWidth=2).encode(
-            x=alt.X("clock:T", scale=dom, title="Time of day (HH:MM)", axis=alt.Axis(format="%H:%M", labelAngle=-45, values=ticks30)),
-            y=alt.Y(f"{col}:Q", title=mlabel, scale=alt.Scale(zero=False)),
-            color=alt.Color("location:N", scale=loc_scale, title="Location"),
-            order="clock:T", tooltip=tt)
-        st.altair_chart(style_chart(alt.layer(rect, lines, lab).properties(height=380)), theme=None, **FULL)
+        tdd["level"] = tdd[cond_col].map({"Low": 0, "Medium": 1, "High": 2})
+        cond_scale = alt.Scale(domain=["Low", "Medium", "High"], range=["#34d399", "#fbbf24", "#ef4444"])
+        xax = alt.X("clock:T", scale=dom, title="Time of day (HH:MM)", axis=alt.Axis(format="%H:%M", labelAngle=-45, values=ticks30))
+        lines = alt.Chart(tdd).mark_line(strokeWidth=2).encode(
+            x=xax, y=alt.Y(f"{col}:Q", title=mlabel, scale=alt.Scale(zero=False)),
+            color=alt.Color("location:N", scale=loc_scale, title="Location"), order="clock:T")
+        pts = alt.Chart(tdd).mark_point(filled=True, stroke="#14142b", strokeWidth=1).encode(
+            x=xax, y=alt.Y(f"{col}:Q", scale=alt.Scale(zero=False)),
+            fill=alt.Fill(f"{cond_col}:N", scale=cond_scale, title="Congestion"),
+            size=alt.Size("level:Q", scale=alt.Scale(domain=[0, 2], range=[70, 260]), legend=None), tooltip=tt)
+        st.altair_chart(style_chart(alt.layer(rect, lines, pts, lab).resolve_scale(fill="independent", color="independent").properties(height=380)), theme=None, **FULL)
+        st.markdown("##### Congestion level over time")
+        st.caption("Low is at the bottom and High at the top, so a spike up means High congestion at that time. Each panel is one location.")
+        _locs = sorted(tdd["location"].unique(), key=lambda x: (x not in PLAN_LOCS, PLAN_LOCS.index(x) if x in PLAN_LOCS else 0))
+        _panels = []
+        for _i, _l in enumerate(_locs):
+          _g = tdd[tdd["location"] == _l]
+          _last = _i == len(_locs) - 1
+          _x = alt.X("clock:T", scale=dom, title=("Time of day (HH:MM)" if _last else None),
+                     axis=alt.Axis(format="%H:%M", labelAngle=-45, values=ticks30, labels=_last, ticks=_last))
+          _y = alt.Y("level:Q", scale=alt.Scale(domain=[-0.4, 2.4]), title=None,
+                     axis=alt.Axis(values=[0, 1, 2], labelExpr="datum.value == 0 ? 'Low' : datum.value == 1 ? 'Medium' : 'High'"))
+          _ln = alt.Chart(_g).mark_line(color="#e6e6f5", opacity=0.6, strokeWidth=1.6).encode(x=_x, y=_y, order="clock:T")
+          _pt = alt.Chart(_g).mark_point(filled=True, stroke="#14142b", strokeWidth=1).encode(
+              x=_x, y=_y, fill=alt.Fill(f"{cond_col}:N", scale=cond_scale, title="Congestion", legend=(alt.Legend() if _i == 0 else None)),
+              size=alt.Size("level:Q", scale=alt.Scale(domain=[0, 2], range=[70, 260]), legend=None), tooltip=tt)
+          _panels.append(alt.layer(rect, _ln, _pt).properties(height=90, title=alt.TitleParams(_l, anchor="start", fontSize=12, color="#e6e6f5")))
+        st.altair_chart(style_chart(alt.vconcat(*_panels).resolve_scale(x="shared", fill="shared")), theme=None, **FULL)
         # mean per planned window (TCP and UDP have their own window inside each slot)
         rows = []
         for tcp_w, udp_w, _, tag in SLOTS:

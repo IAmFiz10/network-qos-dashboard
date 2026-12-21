@@ -23,7 +23,7 @@ Example (Collage, Medium window, TCP + UDP, runs 2..5):
 
 Naming: <PROTO>_<Location>_<Period>_Run<N>.pcapng (same as your existing files).
 Period must match the REAL time of day: Morning 8-12, Afternoon 12-14,
-Evening 14-17:30, Night 17:30-19.
+Evening 14-17:30.
 """
 import argparse, os, subprocess, sys, time
 from datetime import datetime

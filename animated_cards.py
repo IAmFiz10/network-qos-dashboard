@@ -362,47 +362,65 @@ _LOC_REASON = {
 }
 
 
-def _where_why(d, col_name, metric, f, unit):
-    """Lines (markdown) about where/when the Medium and High runs are, with a possible reason per location."""
-    out = []
+def _tmin(t):
+    """'9:50' / '14:56' -> minutes after midnight (so times sort as times, not as text)"""
+    try:
+        h, m = str(t).strip().split(":")[:2]
+        return int(h) * 60 + int(m)
+    except Exception:
+        return 10 ** 6
+
+
+def _tsorted(series):
+    return sorted(series.astype(str).str.strip(), key=_tmin)
+
+
+def _join(items):
+    items = [x for x in items if x]
+    if len(items) <= 1:
+        return items[0] if items else ""
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _where_text(d, col_name, metric, f, unit):
+    """Paragraph about where/when the Medium and High runs are + list of (location, reason) for the locations that matter."""
     cong = d[d[col_name].isin(["High", "Medium"])]
     if cong.empty:
-        return out
-    out.append("- **Where and when the congested runs are** (from results.csv):")
-    shown = []
+        return "No run was classified as Medium or High congestion, so there is no congested place or time in this data.", []
+    parts = []
     for loc, g in cong.groupby("location"):
         n_high = int((g[col_name] == "High").sum()); n_med = int((g[col_name] == "Medium").sum())
-        kinds = ", ".join(x for x in (f"{n_high} High" if n_high else "", f"{n_med} Medium" if n_med else "") if x)
-        protos = "/".join(sorted(g["protocol"].unique()))
-        times = g["time"].astype(str).sort_values() if "time" in g.columns else None
-        when = f" between {times.iloc[0]} and {times.iloc[-1]}" if times is not None and len(times) else ""
+        kinds = _join([x for x in (f"{n_high} High" if n_high else "", f"{n_med} Medium" if n_med else "") if x])
+        protos = _join(sorted(g["protocol"].unique()))
+        tt = _tsorted(g["time"]) if "time" in g.columns else []
+        when = (f" between {tt[0]} and {tt[-1]}" if len(tt) > 1 else (f" at {tt[0]}" if tt else ""))
         extra = ""
         if metric == "packet_loss_pct":
             gl = g[g["protocol"] == "UDP"][metric].dropna()
             if len(gl) and gl.max() > 0:
-                extra = f"; UDP packet loss up to {f(gl.max())} {unit}"
-        elif metric == "throughput_mbps":
-            if g[metric].notna().any():
-                extra = f"; throughput down to {f(g[metric].min())} {unit}"
+                extra = f", where UDP packet loss reached {f(gl.max())} {unit}"
+        elif metric == "throughput_mbps" and g[metric].notna().any():
+            extra = f", where throughput fell to {f(g[metric].min())} {unit}"
         elif metric in ("latency_ms", "jitter_ms") and g[metric].notna().any():
-            extra = f"; {METRICS[metric][0].lower()} up to {f(g[metric].max())} {unit}"
-        out.append(f"   - {loc}: {kinds} ({protos}){when}{extra}.")
-        shown.append(loc)
-    # location comparison for UDP loss
+            extra = f", where {METRICS[metric][0].lower()} reached {f(g[metric].max())} {unit}"
+        parts.append(f"{loc} had {kinds} run(s) ({protos}){when}{extra}")
+    text = "The congested runs are concentrated in a few places and times: " + "; ".join(parts) + "."
     if metric == "packet_loss_pct":
         u = d[d["protocol"] == "UDP"].groupby("location")[metric].mean().sort_values(ascending=False)
         if len(u) >= 2:
-            out.append(f"- **UDP loss by location**: " + ", ".join(f"{k} {f(v)}%" for k, v in u.items())
-                       + f". {u.index[0]} is the highest, so most of the UDP packet loss comes from there.")
-    reasons = [(loc, _LOC_REASON[loc]) for loc in shown if loc in _LOC_REASON]
-    if reasons:
-        out.append("- **Possible reason** (an explanation, not measured in this study): " + " ".join(
-            f"At the {loc}, {why}." for loc, why in reasons))
-    return out
+            text += (" Looking at the mean UDP packet loss per location, " + _join([f"{k} {f(v)}%" for k, v in u.items()])
+                     + f", so {u.index[0]} is the highest and most of the UDP loss comes from there.")
+    reasons = []
+    for loc in sorted(cong["location"].unique()):
+        g_ = cong[cong["location"] == loc]
+        strong = (g_[col_name] == "High").any() or g_.groupby("slot").size().max() >= 2
+        if loc in _LOC_REASON and strong:
+            reasons.append((loc, _LOC_REASON[loc]))
+    return text, reasons
 
 
 def bar_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
-    """Short plain-language analysis (markdown) of the TCP vs UDP bar chart for one metric, written from the data in df."""
+    """Short plain-language analysis (markdown paragraphs) of the TCP vs UDP bar chart for one metric, written from the data in df."""
     name, unit, dec = METRICS[metric]
     d = _prep(df, col_name)
     d = d[d[col_name].isin(ORDER)].copy()
@@ -412,41 +430,44 @@ def bar_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
     d["slot"] = d["file"].astype(str).str.extract(_SLOT_RE, expand=False).str.title() if "file" in d.columns else None
     T = d[d["protocol"] == "TCP"][metric].dropna()
     U = d[d["protocol"] == "UDP"][metric].dropna()
-    lines = [f"**What the chart shows ({name}, {len(d)} runs in results.csv)**"]
+    out = [f"**What the chart shows ({name}, {len(d)} runs in results.csv)**"]
 
-    # 1) per congestion level
+    # paragraph 1: per congestion level + overall
+    sents = []
     for cond in ORDER:
         a = d[(d[col_name] == cond) & (d["protocol"] == "TCP")][metric].dropna()
         b = d[(d[col_name] == cond) & (d["protocol"] == "UDP")][metric].dropna()
         if a.empty and b.empty:
             continue
-        tag = f"**{cond}** (TCP n={len(a)}, UDP n={len(b)})"
         if metric == "retransmissions":
-            if len(a): lines.append(f"- {tag}: TCP re-sent {f(a.mean())} packets per run on average; UDP has no retransmission.")
+            if len(a):
+                sents.append(f"At {cond} congestion (TCP {len(a)} runs), TCP re-sent {f(a.mean())} packets per run on average, while UDP has no retransmission")
             continue
         if a.empty or b.empty:
             only = "UDP" if a.empty else "TCP"
-            lines.append(f"- {tag}: only {only} has runs at this level, so no comparison is possible.")
+            sents.append(f"At {cond} congestion only {only} has runs ({len(b) if a.empty else len(a)}), so no comparison is possible")
             continue
         w = _better(metric, a.mean(), b.mean())
-        res = ("about the same" if w == "same" else f"{w} is better")
-        lines.append(f"- {tag}: TCP {f(a.mean())} vs UDP {f(b.mean())} {unit}, so {res}.")
-
-    # 2) overall verdict
+        res = "the two protocols are about the same" if w == "same" else f"{w} is better"
+        sents.append(f"At {cond} congestion (TCP {len(a)} runs, UDP {len(b)} runs), TCP recorded {f(a.mean())} and UDP {f(b.mean())} {unit}, so {res}")
+    p1 = ". ".join(sents) + "." if sents else ""
     if metric == "retransmissions":
-        lines.append(f"- **Overall**: TCP averages {f(T.mean())} retransmissions per run; UDP is always 0 because it never re-sends.")
+        p1 += f" Over all runs, TCP averages {f(T.mean())} retransmissions per run, while UDP is always 0 because it never re-sends."
     elif len(T) > 1 and len(U) > 1:
         w = _better(metric, T.mean(), U.mean())
-        txt = f"- **Overall (all runs)**: TCP {f(T.mean())} vs UDP {f(U.mean())} {unit}"
+        ptxt = ""
         try:
             from scipy import stats as sps
             p = float(sps.ttest_ind(T, U, equal_var=False).pvalue)
-            txt += (" (Welch's t-test p < 0.001: " if p < 0.001 else f" (Welch's t-test p = {p:.3f}: ") + ("a significant difference)" if p < 0.05 else "no significant difference)")
+            ptxt = (" (Welch's t-test p < 0.001, a significant difference)" if p < 0.001 else
+                    f" (Welch's t-test p = {p:.3f}, " + ("a significant difference)" if p < 0.05 else "no significant difference)"))
         except Exception:
             pass
-        lines.append(txt + ("." if w == "same" else f" - {w} is better on average."))
+        verdict = "the two protocols are about the same on average" if w == "same" else f"{w} is better on average"
+        p1 += f" Over all runs, TCP averages {f(T.mean())} and UDP {f(U.mean())} {unit}{ptxt}, so {verdict}."
+    out.append(p1.strip())
 
-    # 3) time of day
+    # paragraph 2: time of day
     if d["slot"].notna().any():
         parts = []
         for proto in (("TCP",) if metric == "retransmissions" else ("TCP", "UDP")):
@@ -459,23 +480,24 @@ def bar_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
                 else:
                     parts.append(f"{proto} is best in the {best} ({f(g[best])}) and weakest in the {worst} ({f(g[worst])})")
         if parts:
-            lines.append("- **By time of day** (all locations together): " + "; ".join(parts) + ".")
+            out.append("By time of day, with all locations together, " + ", while ".join(parts) + ".")
 
-    # 4) where and when the congested runs are, and the possible reason
-    lines.extend(_where_why(d, col_name, metric, f, unit))
+    # paragraph 3: where and when
+    where, reasons = _where_text(d, col_name, metric, f, unit)
+    out.append(where)
 
-    # 5) why
-    lines.append("")
-    lines.append("**Why it looks like this**")
-    lines.append(_WHY[metric])
+    # why
+    out.append("**Why it looks like this**")
+    out.append(_WHY[metric])
+    if reasons:
+        out.append("A possible reason for the busier places is the following (an explanation, not measured in this study). "
+                   + " ".join(f"At the {loc}, {why}." for loc, why in reasons))
 
-    # 6) caution
     small = [c for c in ORDER if 0 < len(d[(d[col_name] == c) & (d["protocol"] == "TCP")][metric].dropna()) < 5
              or 0 < len(d[(d[col_name] == c) & (d["protocol"] == "UDP")][metric].dropna()) < 5]
     if small:
-        lines.append("")
-        lines.append(f"_Caution: the {', '.join(small)} group(s) have fewer than 5 runs for one protocol, so read those bars as an indication, not a proof._")
-    return "\n".join(lines)
+        out.append(f"_Caution: the {_join(small)} group(s) have fewer than 5 runs for one protocol, so read those bars as an indication, not a proof._")
+    return "\n\n".join(out)
 
 
 def bar_card(df, col_name="detected_condition", metric="throughput_mbps"):
@@ -597,7 +619,7 @@ def _flat(a, b, dec):
 
 
 def time_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
-    """Plain-language analysis (markdown) of the time-of-day chart for one metric: what the chart shows, where the spikes are,
+    """Analysis (markdown paragraphs) of the time-of-day chart for one metric: what the chart shows, where the spikes are,
     and the possible reasons (campus activity at that time). Written from the data in df."""
     name, unit, dec = METRICS[metric]
     d = _prep(df, col_name)
@@ -611,22 +633,32 @@ def time_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
     f = lambda v: _fmt(v, dec)
     protos = ["TCP"] if metric == "retransmissions" else ["TCP", "UDP"]
     hb = metric in HIGHER_BETTER
-    lines = [f"**What the time chart shows ({name})**"]
+    out = [f"**What the time chart shows ({name})**"]
 
-    # 1) all locations together, per protocol
-    worst_pooled = {}
+    # paragraph 1: all locations together
+    s1, worst_pooled = [], {}
     for p in protos:
         g = d[d["protocol"] == p].groupby("slot")[metric].mean().reindex(_SLOTS3).dropna()
         if len(g) < 2:
             continue
         best = g.idxmax() if hb else g.idxmin(); worst = g.idxmin() if hb else g.idxmax()
         if _flat(g[best], g[worst], dec):
-            lines.append(f"- **{p}** (all locations): about the same in every time slot ({f(g.mean())} {unit}).")
+            s1.append(f"{p} stays about the same in every time slot ({f(g.mean())} {unit})")
         else:
             worst_pooled[p] = worst
-            lines.append(f"- **{p}** (all locations): best in the {best} ({f(g[best])} {unit}), weakest in the {worst} ({f(g[worst])} {unit}).")
+            s1.append(f"{p} is best in the {best} ({f(g[best])} {unit}) and weakest in the {worst} ({f(g[worst])} {unit})")
+    p1 = ("With all locations together, " + ", while ".join(s1) + ".") if s1 else ""
+    if len(worst_pooled) == 2 and metric != "latency_ms":
+        if worst_pooled["TCP"] == worst_pooled["UDP"]:
+            p1 += f" Both protocols are weakest in the {worst_pooled['TCP']}, so the time of day affects both of them."
+        else:
+            p1 += (f" TCP is weakest in the {worst_pooled['TCP']} but UDP in the {worst_pooled['UDP']}, so the behaviour of the protocol "
+                   "matters as much as the time of day.")
+    if p1:
+        out.append(p1.strip())
 
-    # 2) per location
+    # paragraph 2: per location
+    locs = []
     for loc in sorted(d["location"].unique()):
         parts = []
         for p in protos:
@@ -635,59 +667,58 @@ def time_analysis(df, col_name="detected_condition", metric="throughput_mbps"):
                 continue
             best = g.idxmax() if hb else g.idxmin(); worst = g.idxmin() if hb else g.idxmax()
             if not _flat(g[best], g[worst], dec):
-                parts.append(f"{p} weakest in the {worst} ({f(g[worst])} {unit}) and best in the {best} ({f(g[best])} {unit})")
+                parts.append(f"{p} is weakest in the {worst} ({f(g[worst])} {unit}) and best in the {best} ({f(g[best])} {unit})")
         if parts:
-            lines.append(f"- **{loc}**: " + "; ".join(parts) + ".")
+            locs.append(f"at the {loc}, " + " and ".join(parts))
+    if locs:
+        out.append("By location, " + "; ".join(locs) + ".")
 
-    # 3) do TCP and UDP agree?
-    if len(worst_pooled) == 2 and metric != "latency_ms":
-        if worst_pooled["TCP"] == worst_pooled["UDP"]:
-            lines.append(f"- TCP and UDP are both weakest in the {worst_pooled['TCP']}, so the time of day affects both protocols.")
-        else:
-            lines.append(f"- TCP is weakest in the {worst_pooled['TCP']} but UDP in the {worst_pooled['UDP']}, so the protocol behaviour "
-                         "matters as much as the time of day.")
-
-    # 4) spikes = Medium / High runs with their times
+    # paragraph 3: spikes
     cong = d[d[col_name].isin(["High", "Medium"])]
     slot_count = {}
     if len(cong):
-        lines.append("- **Congestion spikes (Medium and High runs)**:")
+        sp = []
         for (loc, p, cond), g in cong.groupby(["location", "protocol", col_name]):
-            times = list(g["time"].astype(str).sort_values())
-            shown = ", ".join(times[:6]) + (" ..." if len(times) > 6 else "")
-            lines.append(f"   - {cond} at {loc} ({p}): {len(g)} run(s) at {shown}.")
+            times = _tsorted(g["time"])
+            shown = _join(times[:6]) + (" and others" if len(times) > 6 else "")
+            sp.append(f"{cond} congestion at the {loc} for {p} ({len(g)} run(s) at {shown})")
             for sl in g["slot"]:
                 slot_count[sl] = slot_count.get(sl, 0) + (2 if cond == "High" else 1)
+        out.append("The congestion spikes (Medium and High runs) were: " + "; ".join(sp) + ".")
     else:
-        lines.append("- No Medium or High congestion runs, so there is no spike in this data.")
+        out.append("There were no Medium or High congestion runs, so there is no spike in this data.")
 
-    # 5) possible reasons
-    lines.append("")
-    lines.append("**Why it may happen (possible reasons, not measured in this study)**")
+    # why
+    out.append("**Why it may happen (possible reasons, not measured in this study)**")
+    why = []
     if slot_count:
-        for sl in sorted(slot_count, key=slot_count.get, reverse=True)[:2]:
-            lines.append(f"- {sl}: " + _SLOT_REASON[sl][0].upper() + _SLOT_REASON[sl][1:] + ".")
+        order = sorted(slot_count, key=slot_count.get, reverse=True)[:2]
+        why.append("Most spikes fall in the " + _join(order) + ". " + " ".join(
+            f"In the {sl}, a possible cause is {_SLOT_REASON[sl]}." for sl in order))
+        locr = []
         for loc in sorted(cong["location"].unique()):
             g_ = cong[cong["location"] == loc]
-            strong = (g_[col_name] == "High").any() or g_.groupby("slot").size().max() >= 2
-            if loc in _LOC_REASON and strong:
-                lines.append(f"- {loc}: {_LOC_REASON[loc]}.")
+            if loc in _LOC_REASON and ((g_[col_name] == "High").any() or g_.groupby("slot").size().max() >= 2):
+                locr.append(f"at the {loc}, {_LOC_REASON[loc]}")
+        if locr:
+            why.append("The place also matters: " + "; ".join(locr) + ".")
     else:
-        lines.append("- No spike was detected, so the network handled the 10 Mbps test at every time slot.")
-    lines.append("- UDP has no congestion control, so when many users share the access point it keeps sending and the lost packets show "
-                 "as packet loss and jitter; TCP slows down and re-sends, so its throughput dips and its retransmissions rise.")
+        why.append("No spike was detected, so the network handled the 10 Mbps test at every time slot.")
+    why.append("The protocol makes the effect visible in different ways. UDP has no congestion control, so when many users share the access "
+               "point it keeps sending and the lost packets show up as packet loss and jitter, whereas TCP slows down and re-sends, so its "
+               "throughput dips and its retransmissions rise.")
     if metric == "latency_ms":
-        lines.append("- Note: UDP latency is the average of a ping test entered once per session, not measured in every run, so its line moves "
-                     "in steps and cannot show a spike in a single run.")
-    lines.append("")
-    lines.append("**How to confirm the reason**")
-    lines.append("- Ask ICT for the number of connected devices and the traffic of the access point at these times, or look at the domains in the "
-                 "Wireshark capture (for example Google Classroom, YouTube or file-download sites) to see what the students were doing.")
+        why.append("Note that UDP latency is the average of a ping test entered once per session, not measured in every run, so its line "
+                   "moves in steps and cannot show a spike in a single run.")
+    out.append(" ".join(why))
+
+    out.append("**How to confirm the reason**")
+    out.append("Ask ICT for the number of connected devices and the traffic of the access point at these times, or look at the domains in "
+               "the Wireshark capture (for example Google Classroom, YouTube or file-download sites) to see what the students were doing.")
     small = [f"{p} {c}" for p in protos for c in ORDER if 0 < len(d[(d['protocol'] == p) & (d[col_name] == c)]) < 5]
     if small:
-        lines.append("")
-        lines.append("_Caution: the Medium and High groups are small, so treat these as indications, not proof._")
-    return "\n".join(lines)
+        out.append("_Caution: the Medium and High groups are small, so treat these as indications, not proof._")
+    return "\n\n".join(out)
 
 
 # ----------------------------------------------------------------------------------- PDF export of the analysis
@@ -734,7 +765,7 @@ def analysis_pdf(df, col_name="detected_condition", metrics=None, title="TCP vs 
             fig.text(0.07, 0.932, header, fontsize=8, color="#6f6f8f")
         fig.text(0.07, 0.03, "Generated automatically from results.csv by the TCP/UDP dashboard. "
                  "The explanations are general protocol behaviour, not tests on this data.", fontsize=7, color="#8a8aa5")
-        fig.text(0.93, 0.03, f"Page {state['page']}", fontsize=7, ha="right", color="#8a8aa5")
+        fig.text(0.93, 0.012, f"Page {state['page']}", fontsize=7, ha="right", color="#8a8aa5")
         return fig
 
     with PdfPages(buf) as pdf:
@@ -769,7 +800,7 @@ def analysis_pdf(df, col_name="detected_condition", metrics=None, title="TCP vs 
                     ax.spines[["top", "right"]].set_visible(False); ax.yaxis.grid(True, color="#e6e6f0"); ax.set_axisbelow(True)
                     ax.legend(frameon=False, fontsize=8, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2); ax.margins(y=0.14)
                     y = 0.64
-                fig.text(0.07, y, "What is " + name.lower() + "?", fontsize=10, fontweight="bold"); y -= 0.020
+                fig.text(0.07, y, ("What are " if name.lower().endswith("s") else "What is ") + name.lower() + "?", fontsize=10, fontweight="bold"); y -= 0.020
                 body = [(ln, False) for ln in textwrap.wrap(re.sub(r"<[^>]+>", "", METRIC_INFO[metric][1]), 105)] + [("", False)]
                 for text, head in _plain(bar_analysis(df, col_name, metric)):
                     bullet = text.startswith("\u2022") or text.startswith("-")
@@ -813,7 +844,7 @@ def _write_lines(pdf, new_page, fig, y, header, md):
             pdf.savefig(fig); plt.close(fig)
             fig = new_page(pdf, header + "  (continued)"); y = 0.90
         if text == "":
-            y -= 0.008; continue
+            y -= 0.011; continue
         fig.text(0.07, y, text, fontsize=9.2 if head else 8.6, fontweight="bold" if head else "normal",
                  color="#14142b" if head else "#222233")
         y -= 0.0165
@@ -848,9 +879,9 @@ def _time_pages(pdf, new_page, d0, df, col_name, metric, header):
         for k, (a_, b_) in wins.items():
             ax.axvspan(a_, b_, color="#8888aa", alpha=0.12, zorder=0)
 
-    top = 0.89; hh = 0.14
+    top = 0.89; hh = 0.125
     for i, p in enumerate(protos):
-        ax = fig.add_axes([0.10, top - hh - i * (hh + 0.035), 0.85, hh])
+        ax = fig.add_axes([0.10, top - hh - i * (hh + 0.062), 0.85, hh])
         g = d[d["protocol"] == p]
         for l in locs:
             q = g[g["location"] == l]
@@ -865,7 +896,7 @@ def _time_pages(pdf, new_page, d0, df, col_name, metric, header):
             for k, (a_, b_) in wins.items():
                 ax.text(a_ + (b_ - a_) / 2, 1.02, k, transform=ax.get_xaxis_transform(), ha="center", va="bottom", fontsize=6.5, color="#555")
             ax.legend(frameon=False, fontsize=6.5, loc="upper right", ncol=3, bbox_to_anchor=(1.0, 1.28))
-    y_panels = top - len(protos) * (hh + 0.035) - 0.04
+    y_panels = top - len(protos) * (hh + 0.062) - 0.04
     fig.text(0.10, y_panels + 0.012, "Congestion level over time (Low at the bottom, High at the top; circle = TCP, square = UDP)", fontsize=8, color="#444")
     ph = 0.04
     for j, l in enumerate(locs):
